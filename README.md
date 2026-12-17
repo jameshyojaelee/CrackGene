@@ -16,16 +16,16 @@
 <br />
 
 <p>
-  <a href="https://github.com/jameshyojaelee/pStash/releases/latest/download/pStash_0.2.0_universal.dmg">
+  <a href="https://jameshyojaelee.github.io/pStash/download/#mac">
     <img src="docs/assets/btn-macos.svg" alt="Download for macOS (Apple Silicon & Intel)" height="54" />
   </a>
   &nbsp;
-  <a href="https://github.com/jameshyojaelee/pStash/releases/latest/download/pStash_0.2.0_x64-setup.exe">
+  <a href="https://jameshyojaelee.github.io/pStash/download/#windows">
     <img src="docs/assets/btn-windows.svg" alt="Download for Windows" height="54" />
   </a>
   &nbsp;
-  <a href="https://github.com/jameshyojaelee/pStash/releases/latest">
-    <img src="docs/assets/btn-linux.svg" alt="Download for Linux (.AppImage / .deb)" height="54" />
+  <a href="https://jameshyojaelee.github.io/pStash/download/#linux">
+    <img src="docs/assets/btn-linux.svg" alt="Download for Linux (.deb / .AppImage)" height="54" />
   </a>
 </p>
 <p>
@@ -33,9 +33,13 @@
     <img src="docs/assets/btn-cli.svg" alt="CLI & 54-Tool MCP Server" height="48" />
   </a>
   &nbsp;
-  <a href="#run-locally">
-    <img src="docs/assets/btn-web.svg" alt="Run Web Workbench" height="48" />
+  <a href="https://jameshyojaelee.github.io/pStash/">
+    <img src="docs/assets/btn-web.svg" alt="Open Live Web Workbench" height="48" />
   </a>
+</p>
+
+<p>
+  <sub>Guided installer: <a href="https://jameshyojaelee.github.io/pStash/download/"><strong>Download Page (auto-detects OS)</strong></a> · Direct installers: <a href="https://github.com/jameshyojaelee/pStash/releases/latest/download/pStash_0.2.0_universal.dmg"><strong>macOS (.dmg)</strong></a> · <a href="https://github.com/jameshyojaelee/pStash/releases/latest/download/pStash_0.2.0_x64-setup.exe"><strong>Windows (.exe)</strong></a> · <a href="https://github.com/jameshyojaelee/pStash/releases/latest/download/pStash_0.2.0_amd64.deb"><strong>Linux (.deb)</strong></a> · <a href="https://github.com/jameshyojaelee/pStash/releases/latest/download/pStash_0.2.0_amd64.AppImage"><strong>AppImage</strong></a></sub>
 </p>
 
 </div>
@@ -84,9 +88,9 @@
 
 ## Run Locally
 
-**Desktop App:** Direct downloads — [**macOS Universal — Apple Silicon + Intel (.dmg)**](https://github.com/jameshyojaelee/pStash/releases/latest/download/pStash_0.2.0_universal.dmg) · [**Windows x64 Setup (.exe)**](https://github.com/jameshyojaelee/pStash/releases/latest/download/pStash_0.2.0_x64-setup.exe) · [**Windows MSI (.msi)**](https://github.com/jameshyojaelee/pStash/releases/latest/download/pStash_0.2.0_x64_en-US.msi) · [**Linux x64 (.AppImage / .deb)**](https://github.com/jameshyojaelee/pStash/releases/latest) · [**All GitHub Releases**](https://github.com/jameshyojaelee/pStash/releases/latest).
+**Desktop App:** [**Guided Download Portal**](https://jameshyojaelee.github.io/pStash/download/) (auto-detects your OS) · Direct downloads — [**macOS Universal — Apple Silicon + Intel (.dmg)**](https://github.com/jameshyojaelee/pStash/releases/latest/download/pStash_0.2.0_universal.dmg) · [**Windows x64 Setup (.exe)**](https://github.com/jameshyojaelee/pStash/releases/latest/download/pStash_0.2.0_x64-setup.exe) · [**Windows MSI (.msi)**](https://github.com/jameshyojaelee/pStash/releases/latest/download/pStash_0.2.0_x64_en-US.msi) · [**Linux x64 (.deb)**](https://github.com/jameshyojaelee/pStash/releases/latest/download/pStash_0.2.0_amd64.deb) · [**Linux x64 (.AppImage)**](https://github.com/jameshyojaelee/pStash/releases/latest/download/pStash_0.2.0_amd64.AppImage) · [**All GitHub Releases**](https://github.com/jameshyojaelee/pStash/releases/latest).
 
-**Web Workbench:**
+**Web Workbench:** [**Open Live in Browser**](https://jameshyojaelee.github.io/pStash/) (zero install, 100% local in your browser) or run locally:
 ```bash
 git clone https://github.com/jameshyojaelee/pStash.git && cd pStash
 npm install && npm run dev:web

@@ -4,7 +4,16 @@ import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 
 export default defineConfig({
+  base: "./",
   plugins: [react(), tailwindcss()],
+  build: {
+    rollupOptions: {
+      input: {
+        main: path.resolve(__dirname, "index.html"),
+        download: path.resolve(__dirname, "download/index.html"),
+      },
+    },
+  },
   resolve: {
     alias: [
       { find: /^@pstash\/bio-data$/, replacement: path.resolve(__dirname, "../../packages/bio-data/src/index.ts") },
