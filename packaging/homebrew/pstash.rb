@@ -1,6 +1,7 @@
 cask "pstash" do
   version "0.2.0"
-  sha256 :no_check
+  # Update sha256 from release asset digest on each version bump
+  sha256 "e58cfc74667b17643a269823326a2ad008f8caa574cf28ab08dbe88dc3209ddb"
 
   url "https://github.com/jameshyojaelee/pStash/releases/download/v#{version}/pStash_#{version}_universal.dmg"
   name "pStash"
