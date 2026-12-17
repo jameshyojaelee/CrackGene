@@ -70,6 +70,12 @@ import {
   translateCodon,
 } from "./geometry";
 import {
+  computeScrollTopForAnchor,
+  computeTopScrollAnchor,
+  getSequenceScrollPosition,
+  saveSequenceScrollPosition,
+} from "./sequence-scroll-memory";
+import {
   computeFrameDtSec,
   createWheelGestureClassifier,
   damp,
@@ -509,7 +515,9 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
       constructId: string;
       basesPerRow: number;
       rowHeight: number;
+      seqLength: number;
     } | null>(null);
+    const lastDatasetRangeRef = useRef<string>("");
 
     const featureHitsRef = useRef<RectHitTarget<Feature>[]>([]);
     const enzymeHitsRef = useRef<RectHitTarget<CutSite>[]>([]);
@@ -524,26 +532,22 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
       maxScroll: number;
     } | null>(null);
 
+    const measureContainerSize = useCallback(() => {
+      const container = containerRef.current;
+      if (container) {
+        const rect = container.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          sizeRef.current = { width: rect.width, height: rect.height };
+        }
+      }
+      return sizeRef.current;
+    }, []);
+
     useEffect(() => {
       if (dragRef.current.mode !== "select") {
         activeSelectionRef.current = selection;
       }
     }, [selection]);
-
-    // Reset scroll & clear jump pulse when construct switches
-    useEffect(() => {
-      scrollRef.current = {
-        scrollTop: 0,
-        targetScrollTop: 0,
-        glideActive: false,
-        glideStartTs: -1,
-        glideFrom: 0,
-        glideTo: 0,
-        glideDurationMs: 260,
-      };
-      pulseTargetRef.current = null;
-      hoverRef.current = null;
-    }, [construct.id]);
 
     const tracks: SequenceTrackVisibility = useMemo(
       () => ({ ...DEFAULT_SEQUENCE_TRACKS, ...tracksProp }),
@@ -1068,6 +1072,11 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
         ctx.stroke();
 
         if (p.seqLength === 0) {
+          if (lastDatasetRangeRef.current !== "0:0") {
+            lastDatasetRangeRef.current = "0:0";
+            canvas.dataset.visibleBpStart = "0";
+            canvas.dataset.visibleBpEnd = "0";
+          }
           ctx.font = `500 13px ${t.fontSans}`;
           ctx.fillStyle = t.textMuted;
           ctx.textAlign = "center";
@@ -1084,6 +1093,20 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
           sc.scrollTop,
           1
         );
+        const exactVisible = computeVirtualRowMetrics(
+          p.seqLength,
+          basesPerRow,
+          m.rowHeight,
+          height,
+          sc.scrollTop,
+          0
+        );
+        const rangeKey = `${exactVisible.visibleBpStart}:${exactVisible.visibleBpEnd}`;
+        if (rangeKey !== lastDatasetRangeRef.current) {
+          lastDatasetRangeRef.current = rangeKey;
+          canvas.dataset.visibleBpStart = String(exactVisible.visibleBpStart);
+          canvas.dataset.visibleBpEnd = String(exactVisible.visibleBpEnd);
+        }
 
         // Hoist normalizeCircularRange OUTSIDE row loop -> O(1) intersection per row!
         const sel = activeSelectionRef.current;
@@ -1979,6 +2002,56 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
     useDevicePixelRatio(scheduleRender);
     useCanvasFontReady(scheduleRender);
 
+    const getBasesPerRowRef = useRef(getBasesPerRow);
+    getBasesPerRowRef.current = getBasesPerRow;
+    const scheduleRenderRef = useRef(scheduleRender);
+    scheduleRenderRef.current = scheduleRender;
+
+    // Preserve and restore per-construct scroll anchor across construct switches and unmounts
+    useEffect(() => {
+      const activeConstructId = construct.id;
+      const { width, height } = measureContainerSize();
+      const bpr = getBasesPerRowRef.current(width);
+      const rowH = propsRef.current.rowMetrics.rowHeight;
+      const len = propsRef.current.seqLength;
+      const saved = getSequenceScrollPosition(activeConstructId);
+      const restoredTop = saved
+        ? computeScrollTopForAnchor(saved, bpr, rowH, len, height)
+        : 0;
+
+      scrollRef.current = {
+        scrollTop: restoredTop,
+        targetScrollTop: restoredTop,
+        glideActive: false,
+        glideStartTs: -1,
+        glideFrom: restoredTop,
+        glideTo: restoredTop,
+        glideDurationMs: 260,
+      };
+      lastLayoutRef.current = {
+        constructId: activeConstructId,
+        basesPerRow: bpr,
+        rowHeight: rowH,
+        seqLength: len,
+      };
+      pulseTargetRef.current = null;
+      hoverRef.current = null;
+      scheduleRenderRef.current();
+
+      return () => {
+        const prevLayout = lastLayoutRef.current;
+        if (prevLayout && prevLayout.constructId === activeConstructId) {
+          const anchor = computeTopScrollAnchor(
+            Math.max(0, scrollRef.current.targetScrollTop),
+            prevLayout.basesPerRow,
+            prevLayout.rowHeight,
+            prevLayout.seqLength,
+          );
+          saveSequenceScrollPosition(activeConstructId, anchor);
+        }
+      };
+    }, [construct.id, measureContainerSize]);
+
     // Preserve top visible base coordinate across pane width & track height changes (H3)
     const syncAnchoredScroll = useCallback(
       (nextWidth: number, nextHeight: number, nextRowHeight: number) => {
@@ -2009,6 +2082,7 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
           constructId,
           basesPerRow: nextBpr,
           rowHeight: nextRowHeight,
+          seqLength: propsRef.current.seqLength,
         };
       },
       [getBasesPerRow]
@@ -2068,7 +2142,7 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
     // Distance-clamped smooth scrollToPosition glide + 600ms target row/base highlight pulse
     const scrollToPosition = useCallback(
       (bp: number, behavior: "smooth" | "instant" = "smooth") => {
-        const { width, height } = sizeRef.current;
+        const { width, height } = measureContainerSize();
         const basesPerRow = getBasesPerRow(width);
         const m = propsRef.current.rowMetrics;
         const totalRows =
@@ -2079,6 +2153,13 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
         const clamped = clampBp(bp, Math.max(1, propsRef.current.seqLength));
         const { row } = bpToRowCol(clamped, basesPerRow);
         const targetTop = Math.max(0, Math.min(maxScroll, row * m.rowHeight - height * 0.25));
+
+        lastLayoutRef.current = {
+          constructId: propsRef.current.construct.id,
+          basesPerRow,
+          rowHeight: m.rowHeight,
+          seqLength: propsRef.current.seqLength,
+        };
 
         const sc = scrollRef.current;
         if (behavior === "instant" || prefersReducedMotion()) {
@@ -2109,7 +2190,7 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
         }
         scheduleRender();
       },
-      [getBasesPerRow, scheduleRender]
+      [getBasesPerRow, measureContainerSize, scheduleRender]
     );
 
     useImperativeHandle(

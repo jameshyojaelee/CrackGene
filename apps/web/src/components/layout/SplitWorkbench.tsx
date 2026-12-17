@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import {
   type Construct,
+  type CrisprGuide,
   type CutSite,
   type Feature,
   type Primer,
@@ -43,6 +44,7 @@ import {
   type LinearMapCanvasHandle,
   SequenceCanvas,
   type SequenceCanvasHandle,
+  type SequenceSelection,
   type TranslationTrackMode,
 } from "../../canvas";
 import { useWorkbenchStore } from "../../store/workbench-store";
@@ -292,7 +294,9 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
   const setSelection = useWorkbenchStore((s) => s.setSelection);
   const setSelectedFeatureId = useWorkbenchStore((s) => s.setSelectedFeatureId);
   const setHoverBp = useWorkbenchStore((s) => s.setHoverBp);
+  const requestScrollToBp = useWorkbenchStore((s) => s.requestScrollToBp);
   const clearPendingScrollBp = useWorkbenchStore((s) => s.clearPendingScrollBp);
+  const setViewMode = useWorkbenchStore((s) => s.setViewMode);
   const updateSequenceTracks = useWorkbenchStore((s) => s.updateSequenceTracks);
   const togglePublicationMode = useWorkbenchStore((s) => s.togglePublicationMode);
   const exportConstruct = useWorkbenchStore((s) => s.exportConstruct);
@@ -344,6 +348,36 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
   const verificationReport = construct
     ? (verificationReports[construct.id] ?? null)
     : null;
+
+  const clampRatioToMinPane = useCallback((ratio: number, width: number) => {
+    const minPanePx = 280;
+    if (width <= minPanePx * 2) return 0.5;
+    const minR = Math.max(0.25, minPanePx / width);
+    const maxR = Math.min(0.75, 1 - minPanePx / width);
+    return Math.min(maxR, Math.max(minR, ratio));
+  }, []);
+
+  const clampedRatio = clampRatioToMinPane(splitRatio, containerWidth);
+  const canFitSplit = containerWidth >= 560;
+  const effectiveViewMode = viewMode === "split" && !canFitSplit ? "map" : viewMode;
+  const showMap = effectiveViewMode === "map" || effectiveViewMode === "split";
+  const showSeq = effectiveViewMode === "sequence" || effectiveViewMode === "split";
+
+  const prevShowSeqRef = useRef(showSeq);
+  const prevConstructIdRef = useRef<string | null>(construct?.id ?? null);
+  const lastLinearFocusedRef = useRef<string | null>(null);
+
+  const navigateSequenceTo = useCallback(
+    (bp: number) => {
+      if (showSeq && sequenceRef.current) {
+        sequenceRef.current.scrollToPosition(bp, "smooth");
+        clearPendingScrollBp();
+      } else {
+        requestScrollToBp(bp);
+      }
+    },
+    [showSeq, clearPendingScrollBp, requestScrollToBp],
+  );
 
   // Memoize effective sequence track config so SequenceCanvas doesn't churn draw/observers on every parent render
   const effectiveSequenceTracks = useMemo(
@@ -398,7 +432,7 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
         end: first.end,
         wrapsOrigin: first.wrapsOrigin,
       });
-      sequenceRef.current?.scrollToPosition(first.start, "smooth");
+      navigateSequenceTo(first.start);
     }
   }, [
     findBarOpen,
@@ -422,7 +456,7 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
         end: target.end,
         wrapsOrigin: target.wrapsOrigin,
       });
-      sequenceRef.current?.scrollToPosition(target.start, "smooth");
+      navigateSequenceTo(target.start);
       if (construct && (mapMode === "linear" || construct.topology === "linear")) {
         const span = Math.min(800, Math.max(200, Math.floor(construct.sequence.length * 0.25)));
         const start = Math.max(0, target.start - Math.floor(span / 4));
@@ -430,21 +464,39 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
         linearRef.current?.focusRange(start, end);
       }
     },
-    [findMatches, setSelection, construct, mapMode],
+    [findMatches, setSelection, construct, mapMode, navigateSequenceTo],
   );
 
-  // Respond to external jump-to-bp requests
+  // Respond to external jump-to-bp requests (immediate if Sequence view is visible, deferred until Sequence mounts otherwise)
   useEffect(() => {
-    if (pendingScrollBp === null || !construct) return;
-    sequenceRef.current?.scrollToPosition(pendingScrollBp, "smooth");
-    if (mapMode === "linear" || construct.topology === "linear") {
+    const wasSeqVisible = prevShowSeqRef.current;
+    const sameConstruct = prevConstructIdRef.current === (construct?.id ?? null);
+    prevShowSeqRef.current = showSeq;
+    prevConstructIdRef.current = construct?.id ?? null;
+
+    if (pendingScrollBp === null || !construct) {
+      lastLinearFocusedRef.current = null;
+      return;
+    }
+
+    const focusKey = `${construct.id}:${pendingScrollBp}`;
+    if (
+      (mapMode === "linear" || construct.topology === "linear") &&
+      lastLinearFocusedRef.current !== focusKey
+    ) {
+      lastLinearFocusedRef.current = focusKey;
       const span = Math.min(800, Math.max(200, Math.floor(construct.sequence.length * 0.25)));
       const start = Math.max(0, pendingScrollBp - Math.floor(span / 4));
       const end = Math.min(construct.sequence.length, start + span);
       linearRef.current?.focusRange(start, end);
     }
-    clearPendingScrollBp();
-  }, [pendingScrollBp, construct, mapMode, clearPendingScrollBp]);
+
+    if (showSeq && sequenceRef.current) {
+      const behavior = wasSeqVisible && sameConstruct ? "smooth" : "instant";
+      sequenceRef.current.scrollToPosition(pendingScrollBp, behavior);
+      clearPendingScrollBp();
+    }
+  }, [pendingScrollBp, construct, mapMode, showSeq, clearPendingScrollBp]);
 
   const handleExportPng = useCallback(() => {
     const dataUrl = circularRef.current?.exportPng();
@@ -472,14 +524,6 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
     return () => {
       activeCleanupRef.current?.();
     };
-  }, []);
-
-  const clampRatioToMinPane = useCallback((ratio: number, width: number) => {
-    const minPanePx = 280;
-    if (width <= minPanePx * 2) return 0.5;
-    const minR = Math.max(0.25, minPanePx / width);
-    const maxR = Math.min(0.75, 1 - minPanePx / width);
-    return Math.min(maxR, Math.max(minR, ratio));
   }, []);
 
   const handleDividerPointerDown = useCallback(
@@ -567,9 +611,9 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
         end: lastSeg.end,
         wrapsOrigin,
       });
-      sequenceRef.current?.scrollToPosition(firstSeg.start, "smooth");
+      navigateSequenceTo(firstSeg.start);
     },
-    [construct?.topology, setSelection, setSelectedFeatureId],
+    [construct?.topology, setSelection, setSelectedFeatureId, navigateSequenceTo],
   );
 
   const handleCutSiteClick = useCallback(
@@ -580,9 +624,9 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
         end: site.recognitionEnd,
         wrapsOrigin: site.recognitionStart > site.recognitionEnd,
       });
-      sequenceRef.current?.scrollToPosition(site.topCut, "smooth");
+      navigateSequenceTo(site.topCut);
     },
-    [setSelection, setSelectedFeatureId],
+    [setSelection, setSelectedFeatureId, navigateSequenceTo],
   );
 
   const handlePrimerClick = useCallback(
@@ -593,9 +637,33 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
         end: primer.end,
         wrapsOrigin: primer.start > primer.end,
       });
-      sequenceRef.current?.scrollToPosition(primer.start, "smooth");
+      navigateSequenceTo(primer.start);
     },
-    [setSelection, setSelectedFeatureId],
+    [setSelection, setSelectedFeatureId, navigateSequenceTo],
+  );
+
+  const handleCrisprClick = useCallback(
+    (guide: CrisprGuide) => {
+      setSelectedFeatureId(null);
+      setSelection({
+        start: guide.start,
+        end: guide.end,
+        wrapsOrigin: guide.start > guide.end,
+      });
+      navigateSequenceTo(guide.cutPosition ?? guide.start);
+    },
+    [setSelection, setSelectedFeatureId, navigateSequenceTo],
+  );
+
+  const handleMapSelectionCommit = useCallback(
+    (sel: SequenceSelection | null, focusBp?: number) => {
+      if (!sel) {
+        clearPendingScrollBp();
+        return;
+      }
+      navigateSequenceTo(focusBp ?? sel.start);
+    },
+    [clearPendingScrollBp, navigateSequenceTo],
   );
 
   const cycleTranslationMode = useCallback(() => {
@@ -623,6 +691,24 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
       : "";
 
     if (selectedSeq) {
+      if (activeRange) {
+        items.push({
+          id: "reveal-in-seq",
+          label:
+            effectiveViewMode === "map"
+              ? "Show Selection in Sequence View"
+              : "Scroll to Selection",
+          icon: <Crosshair className="w-3.5 h-3.5" />,
+          onSelect: () => {
+            if (effectiveViewMode === "map") {
+              requestScrollToBp(activeRange.start);
+              setViewMode("sequence");
+            } else {
+              sequenceRef.current?.scrollToPosition(activeRange.start, "smooth");
+            }
+          },
+        });
+      }
       items.push({
         id: "copy-sel",
         label: `Copy Selected ${isProtein ? "Protein" : isRna ? "RNA" : "DNA"} (${selectedSeq.length} ${unit})`,
@@ -748,6 +834,9 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
     toggleTopology,
     duplicateConstruct,
     exportConstruct,
+    effectiveViewMode,
+    requestScrollToBp,
+    setViewMode,
   ]);
 
   if (!construct) {
@@ -845,11 +934,6 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
 
   const effectiveMapMode =
     construct.topology === "linear" ? "linear" : mapMode;
-  const clampedRatio = clampRatioToMinPane(splitRatio, containerWidth);
-  const canFitSplit = containerWidth >= 560;
-  const effectiveViewMode = viewMode === "split" && !canFitSplit ? "map" : viewMode;
-  const showMap = effectiveViewMode === "map" || effectiveViewMode === "split";
-  const showSeq = effectiveViewMode === "sequence" || effectiveViewMode === "split";
   const currentTranslationLabel =
     TRANSLATION_MODES.find((m) => m.id === sequenceTracks.translation)?.label ??
     "CDS AA";
@@ -1269,9 +1353,11 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
                 publicationMode={publicationMode}
                 className="w-full h-full"
                 onSelectionChange={setSelection}
+                onSelectionCommit={handleMapSelectionCommit}
                 onFeatureClick={handleFeatureClick}
                 onCutSiteClick={handleCutSiteClick}
                 onPrimerClick={handlePrimerClick}
+                onCrisprClick={handleCrisprClick}
                 onContextMenuCanvas={(e, hit) => {
                   e.preventDefault();
                   setCanvasMenu({ x: e.clientX, y: e.clientY, hit, source: "map" });
@@ -1293,6 +1379,7 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
                 publicationMode={publicationMode}
                 className="w-full h-full"
                 onSelectionChange={setSelection}
+                onSelectionCommit={handleMapSelectionCommit}
                 onFeatureClick={handleFeatureClick}
                 onCutSiteClick={handleCutSiteClick}
                 onPrimerClick={handlePrimerClick}

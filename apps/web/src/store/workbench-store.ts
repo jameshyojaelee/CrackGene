@@ -1804,6 +1804,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         openTabIds,
         selection: null,
         selectedFeatureId: null,
+        pendingScrollBp: null,
       };
     });
     schedulePersistDocs(get, set);
@@ -1847,6 +1848,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         activeConstructId: nextActive,
         selection: null,
         selectedFeatureId: null,
+        pendingScrollBp: null,
       };
     });
     schedulePersistDocs(get, set);

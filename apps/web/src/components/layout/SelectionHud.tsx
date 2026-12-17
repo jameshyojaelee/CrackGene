@@ -59,10 +59,13 @@ export const SelectionHud: React.FC<SelectionHudProps> = ({ construct }) => {
   const hoverBp = useWorkbenchStore((s) => s.hoverBp);
   const theme = useWorkbenchStore((s) => s.theme);
   const defaultPolymerase = useWorkbenchStore((s) => s.defaultPolymerase);
+  const viewMode = useWorkbenchStore((s) => s.viewMode);
   const wsBridgeStatus = useWorkbenchStore((s) => s.wsBridgeStatus);
   const terminalOpen = useWorkbenchStore((s) => s.terminalOpen);
 
   const setSelection = useWorkbenchStore((s) => s.setSelection);
+  const setViewMode = useWorkbenchStore((s) => s.setViewMode);
+  const requestScrollToBp = useWorkbenchStore((s) => s.requestScrollToBp);
   const updateConstruct = useWorkbenchStore((s) => s.updateConstruct);
   const addPrimerToActive = useWorkbenchStore((s) => s.addPrimerToActive);
   const setRightInspectorTab = useWorkbenchStore((s) => s.setRightInspectorTab);
@@ -717,10 +720,25 @@ export const SelectionHud: React.FC<SelectionHudProps> = ({ construct }) => {
           >
             {metrics.bpLen.toLocaleString()} {metrics.unit}
           </span>
-          <span className={isDark ? "text-slate-300" : "text-slate-700"}>
+          <button
+            type="button"
+            onClick={() => {
+              requestScrollToBp(selection.start);
+              if (viewMode === "map" || viewMode === "notebook") {
+                setViewMode("sequence");
+              }
+            }}
+            aria-label="Scroll to selection in Sequence view"
+            title={
+              viewMode === "map"
+                ? "Show selection in Sequence view"
+                : "Scroll Sequence view to selection"
+            }
+            className={`hover:underline cursor-pointer ${isDark ? "text-slate-300" : "text-slate-700"}`}
+          >
             ({metrics.displayStart.toLocaleString()}..
             {metrics.displayEnd.toLocaleString()})
-          </span>
+          </button>
           {!metrics.isProtein && (
             <>
               <span className={isDark ? "text-slate-500" : "text-slate-400"}>·</span>

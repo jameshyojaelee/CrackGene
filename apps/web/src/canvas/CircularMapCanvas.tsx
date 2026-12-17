@@ -80,6 +80,7 @@ import {
   prefersReducedMotion,
   stepSpring,
 } from "./motion";
+import { resolveMapCommitFocusBp } from "./sequence-scroll-memory";
 
 export interface RevealedCircularArcSegment {
   startAngle: number;
@@ -181,6 +182,7 @@ export interface CircularMapCanvasProps {
   publicationMode?: boolean;
   className?: string;
   onSelectionChange?: (selection: SequenceSelection | null) => void;
+  onSelectionCommit?: (selection: SequenceSelection | null, focusBp?: number) => void;
   onFeatureClick?: (feature: Feature) => void;
   onFeatureHover?: (feature: Feature | null) => void;
   onCutSiteClick?: (site: CutSite) => void;
@@ -282,6 +284,7 @@ export const CircularMapCanvas = forwardRef<CircularMapCanvasHandle, CircularMap
       publicationMode = false,
       className = "",
       onSelectionChange,
+      onSelectionCommit,
       onFeatureClick,
       onFeatureHover,
       onCutSiteClick,
@@ -514,6 +517,7 @@ export const CircularMapCanvas = forwardRef<CircularMapCanvasHandle, CircularMap
       publicationMode,
       colorBlindSafe,
       onSelectionChange,
+      onSelectionCommit,
       onFeatureClick,
       onFeatureHover,
       onCutSiteClick,
@@ -544,6 +548,7 @@ export const CircularMapCanvas = forwardRef<CircularMapCanvasHandle, CircularMap
       publicationMode,
       colorBlindSafe,
       onSelectionChange,
+      onSelectionCommit,
       onFeatureClick,
       onFeatureHover,
       onCutSiteClick,
@@ -2335,7 +2340,14 @@ export const CircularMapCanvas = forwardRef<CircularMapCanvasHandle, CircularMap
             drag.mode === "resize-end")
         ) {
           // Commit final selection immediately on pointerup
-          emitThrottledSelection(activeSelectionRef.current, true);
+          const committedSel = activeSelectionRef.current;
+          emitThrottledSelection(committedSel, true);
+          if (committedSel) {
+            propsRef.current.onSelectionCommit?.(
+              committedSel,
+              resolveMapCommitFocusBp(drag.mode, committedSel, propsRef.current.seqLength),
+            );
+          }
         } else if (!drag.moved) {
           const hit = hitTestPoint(x, y);
           if (hit?.kind === "feature") {
@@ -2359,6 +2371,7 @@ export const CircularMapCanvas = forwardRef<CircularMapCanvasHandle, CircularMap
           } else if (activeSelectionRef.current) {
             activeSelectionRef.current = null;
             emitThrottledSelection(null, true);
+            propsRef.current.onSelectionCommit?.(null);
           }
         }
 
@@ -2377,11 +2390,12 @@ export const CircularMapCanvas = forwardRef<CircularMapCanvasHandle, CircularMap
       (e?: React.PointerEvent<HTMLCanvasElement> | FocusEvent) => {
         const drag = dragRef.current;
         if (drag.mode === "none") return;
+        const prevMode = drag.mode;
         const wasSelectionDrag =
           drag.moved &&
-          (drag.mode === "select" ||
-            drag.mode === "resize-start" ||
-            drag.mode === "resize-end");
+          (prevMode === "select" ||
+            prevMode === "resize-start" ||
+            prevMode === "resize-end");
         drag.mode = "none";
         drag.moved = false;
         const canvas = canvasRef.current;
@@ -2399,7 +2413,19 @@ export const CircularMapCanvas = forwardRef<CircularMapCanvasHandle, CircularMap
           }
         }
         if (wasSelectionDrag) {
-          emitThrottledSelection(activeSelectionRef.current, true);
+          const committedSel = activeSelectionRef.current;
+          emitThrottledSelection(committedSel, true);
+          if (
+            committedSel &&
+            (prevMode === "select" ||
+              prevMode === "resize-start" ||
+              prevMode === "resize-end")
+          ) {
+            propsRef.current.onSelectionCommit?.(
+              committedSel,
+              resolveMapCommitFocusBp(prevMode, committedSel, propsRef.current.seqLength),
+            );
+          }
         }
         scheduleRender();
       },

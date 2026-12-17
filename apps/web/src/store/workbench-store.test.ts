@@ -925,4 +925,27 @@ describe("workbench-store reliability & data integrity", () => {
       .saveBenchGelAsset(pngFile);
     expect(browserDataUrl).toBe(`data:image/png;base64,${bytesToBase64(pngBytes)}`);
   });
+
+  it("clears stale pendingScrollBp on construct switch without blocking intentional cross-construct jumps", () => {
+    const store = useWorkbenchStore.getState();
+    store.resetStarterVault();
+    const constructs = useWorkbenchStore.getState().constructs;
+    expect(constructs.length).toBeGreaterThanOrEqual(2);
+    const [first, second] = constructs;
+
+    store.selectConstruct(first.id);
+    store.requestScrollToBp(1200);
+    expect(useWorkbenchStore.getState().pendingScrollBp).toBe(1200);
+
+    // Plain construct switch clears unconsumed jump target from previous construct
+    store.selectConstruct(second.id);
+    expect(useWorkbenchStore.getState().activeConstructId).toBe(second.id);
+    expect(useWorkbenchStore.getState().pendingScrollBp).toBeNull();
+
+    // Cross-construct jump sequence (selectConstruct then selectRange(..., scroll = true)) preserves new target
+    store.selectConstruct(first.id);
+    store.selectRange(400, 900, false, true);
+    expect(useWorkbenchStore.getState().activeConstructId).toBe(first.id);
+    expect(useWorkbenchStore.getState().pendingScrollBp).toBe(400);
+  });
 });

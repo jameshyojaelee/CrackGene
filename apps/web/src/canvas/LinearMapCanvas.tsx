@@ -55,6 +55,7 @@ import {
   damp,
   stepSpring,
 } from "./motion";
+import { resolveMapCommitFocusBp } from "./sequence-scroll-memory";
 
 export type LinearCanvasHit =
   | { kind: "feature"; feature: Feature; x: number; y: number }
@@ -75,6 +76,7 @@ export interface LinearMapCanvasProps {
   publicationMode?: boolean;
   className?: string;
   onSelectionChange?: (selection: SequenceSelection | null) => void;
+  onSelectionCommit?: (selection: SequenceSelection | null, focusBp?: number) => void;
   onFeatureClick?: (feature: Feature) => void;
   onCutSiteClick?: (site: CutSite) => void;
   onPrimerClick?: (primer: Primer) => void;
@@ -180,6 +182,7 @@ export const LinearMapCanvas = forwardRef<LinearMapCanvasHandle, LinearMapCanvas
       publicationMode = false,
       className = "",
       onSelectionChange,
+      onSelectionCommit,
       onFeatureClick,
       onCutSiteClick,
       onPrimerClick,
@@ -358,6 +361,7 @@ export const LinearMapCanvas = forwardRef<LinearMapCanvasHandle, LinearMapCanvas
       showPrimers,
       publicationMode,
       onSelectionChange,
+      onSelectionCommit,
       onFeatureClick,
       onCutSiteClick,
       onPrimerClick,
@@ -377,6 +381,7 @@ export const LinearMapCanvas = forwardRef<LinearMapCanvasHandle, LinearMapCanvas
       showPrimers,
       publicationMode,
       onSelectionChange,
+      onSelectionCommit,
       onFeatureClick,
       onCutSiteClick,
       onPrimerClick,
@@ -1393,7 +1398,14 @@ export const LinearMapCanvas = forwardRef<LinearMapCanvasHandle, LinearMapCanvas
         const drag = dragRef.current;
 
         if (drag.moved && drag.mode !== "pan" && drag.mode !== "none") {
-          emitThrottledSelection(activeSelectionRef.current, true);
+          const committedSel = activeSelectionRef.current;
+          emitThrottledSelection(committedSel, true);
+          if (committedSel) {
+            propsRef.current.onSelectionCommit?.(
+              committedSel,
+              resolveMapCommitFocusBp(drag.mode, committedSel, propsRef.current.seqLength),
+            );
+          }
         } else if (!drag.moved) {
           const enz = hitTestRects(x, y, enzymeRectsRef.current, 2);
           const feat = hitTestRects(x, y, featureRectsRef.current, 1);
@@ -1432,6 +1444,7 @@ export const LinearMapCanvas = forwardRef<LinearMapCanvasHandle, LinearMapCanvas
           } else if (activeSelectionRef.current) {
             activeSelectionRef.current = null;
             emitThrottledSelection(null, true);
+            propsRef.current.onSelectionCommit?.(null);
           }
         }
 
@@ -1450,7 +1463,8 @@ export const LinearMapCanvas = forwardRef<LinearMapCanvasHandle, LinearMapCanvas
       (e?: React.PointerEvent<HTMLCanvasElement> | FocusEvent) => {
         const drag = dragRef.current;
         if (drag.mode === "none") return;
-        const wasSelectionDrag = drag.moved && drag.mode !== "pan";
+        const prevMode = drag.mode;
+        const wasSelectionDrag = drag.moved && prevMode !== "pan";
         drag.mode = "none";
         drag.moved = false;
         const canvas = canvasRef.current;
@@ -1468,7 +1482,14 @@ export const LinearMapCanvas = forwardRef<LinearMapCanvasHandle, LinearMapCanvas
           }
         }
         if (wasSelectionDrag) {
-          emitThrottledSelection(activeSelectionRef.current, true);
+          const committedSel = activeSelectionRef.current;
+          emitThrottledSelection(committedSel, true);
+          if (committedSel) {
+            propsRef.current.onSelectionCommit?.(
+              committedSel,
+              resolveMapCommitFocusBp(prevMode, committedSel, propsRef.current.seqLength),
+            );
+          }
         }
         scheduleRender();
       },
