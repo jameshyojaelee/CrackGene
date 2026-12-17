@@ -174,7 +174,7 @@ export class SyncBridge {
     }).url;
     this.source = options.source ?? "mcp";
     this.enabled = options.enabled ?? process.env.PSTASH_DISABLE_SYNC !== "1";
-    this.connectTimeoutMs = options.connectTimeoutMs ?? 500;
+    this.connectTimeoutMs = options.connectTimeoutMs ?? 1500;
   }
 
   /** Recent events emitted during this process (useful for diagnostics & testing). */

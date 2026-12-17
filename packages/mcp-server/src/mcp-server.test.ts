@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { WebSocketServer } from "ws";
@@ -199,6 +199,7 @@ describe("@pstash/mcp-server E2E", () => {
       allowExternalPaths: true,
       wsUrl: `ws://127.0.0.1:${port}`,
       enableSync: true,
+      syncConnectTimeoutMs: 5000,
     });
 
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -207,6 +208,12 @@ describe("@pstash/mcp-server E2E", () => {
       mcpInstance.server.connect(serverTransport),
       client.connect(clientTransport),
     ]);
+  });
+
+  afterEach(async () => {
+    // Yield to the libuv I/O poll phase so fire-and-forget loopback SyncBridge WS deliveries
+    // are not starved across consecutive synchronous InMemoryTransport tests under CI load.
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
   });
 
   afterAll(async () => {
@@ -218,6 +225,7 @@ describe("@pstash/mcp-server E2E", () => {
 
   it("registers all 54 tools, vault resources, and prebuilt prompts", async () => {
     expect(getServerInfo().toolCount).toBe(54);
+    expect(mcpInstance.sync.connectTimeoutMs).toBe(5000);
 
     const toolsRes = await client.listTools();
     const names = toolsRes.tools.map((t) => t.name).sort();

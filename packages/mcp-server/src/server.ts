@@ -21,6 +21,7 @@ export interface PStashMcpServerOptions {
   allowExternalPaths?: boolean;
   wsUrl?: string;
   enableSync?: boolean;
+  syncConnectTimeoutMs?: number;
   name?: string;
   version?: string;
 }
@@ -47,6 +48,7 @@ export function createPStashMcpServer(
     wsUrl: options.wsUrl,
     source: "mcp",
     enabled: options.enableSync,
+    connectTimeoutMs: options.syncConnectTimeoutMs,
   });
 
   const server = new McpServer({
