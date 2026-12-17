@@ -22,6 +22,7 @@ import {
   loadGoogleOAuthSession,
   saveGoogleOAuthSession,
 } from "../../lib/ai-client";
+import { useStrictOffline } from "../../lib/offline";
 import { useWorkbenchStore } from "../../store/workbench-store";
 import { getTauriInvoke } from "../common";
 
@@ -33,6 +34,7 @@ interface LocalDriveFolder {
 }
 
 export const IntegrationsSettingsTab: React.FC<{ isDark: boolean }> = ({ isDark }) => {
+  const offline = useStrictOffline();
   const aiProviderConfig = useWorkbenchStore((s) => s.aiProviderConfig);
   const setAiProviderConfig = useWorkbenchStore((s) => s.setAiProviderConfig);
   const notionConfig = useWorkbenchStore((s) => s.notionConfig);
@@ -538,7 +540,7 @@ export const IntegrationsSettingsTab: React.FC<{ isDark: boolean }> = ({ isDark 
               />
               <button
                 type="button"
-                disabled={oauthBusy !== null}
+                disabled={offline || oauthBusy !== null}
                 onClick={() => void handleGoogleOAuthPkce()}
                 className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
               >

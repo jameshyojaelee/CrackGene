@@ -1,4 +1,5 @@
 import { BIO_CORE_VERSION } from "@pstash/bio-core";
+import { isStrictOffline, requireOnline, workbenchFetch } from "./offline";
 import { detectPlatform, getTauriInvoke } from "../components/common";
 
 export const APP_VERSION = BIO_CORE_VERSION;
@@ -217,6 +218,7 @@ function truncateReleaseNotes(notes: string, maxChars: number = 2000): string {
 export async function checkForAppUpdates(options?: {
   currentVersion?: string;
 }): Promise<UpdateCheckResult> {
+  requireOnline();
   const currentVersion = options?.currentVersion ?? APP_VERSION;
   const invoke = getTauriInvoke();
   let result: UpdateCheckResult;
@@ -224,7 +226,7 @@ export async function checkForAppUpdates(options?: {
   if (invoke) {
     result = await invoke<UpdateCheckResult>("check_for_updates");
   } else {
-    const resp = await fetch(GITHUB_LATEST_RELEASE_API, {
+    const resp = await workbenchFetch(GITHUB_LATEST_RELEASE_API, {
       headers: {
         Accept: "application/vnd.github+json",
       },
@@ -286,6 +288,7 @@ export async function checkForAppUpdates(options?: {
 }
 
 export async function openReleaseDownload(url: string): Promise<void> {
+  if (isStrictOffline()) return;
   const safeUrl = isAllowedReleaseUrl(url) ? url : GITHUB_RELEASES_URL;
   const invoke = getTauriInvoke();
   if (invoke) {

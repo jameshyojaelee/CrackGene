@@ -2,6 +2,7 @@
  * Centralized platform detection & shortcut label formatting.
  */
 
+import { requireOnline } from "../../lib/offline";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen } from "@tauri-apps/api/event";
 
@@ -34,10 +35,17 @@ export type TauriListenFn = <T = unknown>(
   cb: (evt: { payload: T }) => void,
 ) => Promise<() => void>;
 
+const networkCommands = new Set([
+  "api_proxy_request", "check_for_updates", "open_release_url", "oauth_pkce_login",
+  "write_local_drive_files", "start_http_mcp_server", "ws_bridge_broadcast",
+]);
+
 export function getTauriInvoke(): TauriInvokeFn | null {
   if (!isTauriEnvironment()) return null;
-  return <T = unknown>(cmd: string, args?: Record<string, unknown>) =>
-    tauriInvoke<T>(cmd, args);
+  return async <T = unknown>(cmd: string, args?: Record<string, unknown>) => {
+    if (networkCommands.has(cmd)) requireOnline();
+    return tauriInvoke<T>(cmd, args);
+  };
 }
 
 export function getTauriListen(): TauriListenFn | null {

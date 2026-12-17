@@ -31,6 +31,7 @@ import {
   cleanPastedDna,
 } from "@pstash/bio-core";
 import { REBASE_ENZYMES } from "@pstash/bio-data";
+import { setStrictOffline, useStrictOffline } from "../../lib/offline";
 import { FONT_PRESET_LIST, UI_SCALE_LIST } from "../../canvas";
 import { APP_VERSION, formatPlatformLabel, openReleaseDownload } from "../../lib/update-checker";
 import { useWorkbenchStore } from "../../store/workbench-store";
@@ -256,6 +257,7 @@ export const SettingsModal: React.FC = () => {
   const resetStarterVault = useWorkbenchStore((s) => s.resetStarterVault);
   const addToast = useWorkbenchStore((s) => s.addToast);
   const updateInfo = useWorkbenchStore((s) => s.updateInfo);
+  const offline = useStrictOffline();
   const updateAutoCheck = useWorkbenchStore((s) => s.updateAutoCheck);
   const updateChecking = useWorkbenchStore((s) => s.updateChecking);
   const updateError = useWorkbenchStore((s) => s.updateError);
@@ -736,6 +738,39 @@ export const SettingsModal: React.FC = () => {
             <div role="tabpanel" className="flex-1 overflow-y-auto p-5 space-y-5">
               {tab === "general" && (
                 <>
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <h3 className={sectionHeading}>Strict offline mode</h3>
+                      <p id="offline-description" className={`mt-1 text-xs leading-relaxed ${mutedText}`}>
+                        Pause workbench network requests, updates, live sync and external links,
+                        including local HTTP services. Local editing and file export stay available.
+                        This does not control terminal commands, other apps or cloud-synced folders.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label="Strict offline mode"
+                      aria-describedby="offline-description"
+                      aria-checked={offline}
+                      onClick={() => {
+                        if (!setStrictOffline(!offline)) {
+                          addToast({
+                            kind: "warning",
+                            title: "Offline preference changed for this session only",
+                            description: "Storage is unavailable. Check the setting again after restarting.",
+                          });
+                        }
+                      }}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                        offline ? "bg-emerald-600" : isDark ? "bg-white/15" : "bg-slate-300"
+                      }`}
+                    >
+                      <span className={`h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                        offline ? "translate-x-[18px]" : "translate-x-[3px]"
+                      }`} />
+                    </button>
+                  </div>
                   <div>
                     <h3 className={`${sectionHeading} mb-3`}>Appearance</h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1086,7 +1121,7 @@ export const SettingsModal: React.FC = () => {
 
                       <button
                         type="button"
-                        disabled={updateChecking}
+                        disabled={offline || updateChecking}
                         onClick={() => void checkForUpdates({ force: true, silent: false })}
                         className={`h-8 px-3 rounded-lg border text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-60 ${
                           isDark
@@ -1121,12 +1156,13 @@ export const SettingsModal: React.FC = () => {
                           Automatically check for updates daily
                         </div>
                         <div className={`text-[11px] ${mutedText}`}>
-                          Queries GitHub Releases at most once every 24 hours on desktop startup
+                          {offline ? "Paused while strict offline mode is on" : "Queries GitHub Releases at most once every 24 hours on desktop startup"}
                         </div>
                       </div>
                       <button
                         type="button"
                         role="switch"
+                        disabled={offline}
                         aria-checked={updateAutoCheck}
                         aria-label="Automatically check for updates daily"
                         onClick={() => setUpdateAutoCheck(!updateAutoCheck)}
@@ -1146,7 +1182,7 @@ export const SettingsModal: React.FC = () => {
                       </button>
                     </div>
 
-                    {updateInfo?.updateAvailable && (
+                    {!offline && updateInfo?.updateAvailable && (
                       <div
                         className={`pt-2 border-t flex flex-wrap items-center gap-2 ${
                           isDark ? "border-white/[0.07]" : "border-slate-200"
@@ -1917,7 +1953,7 @@ export const SettingsModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => void handleToggleHttpMcp()}
-                        disabled={httpBusy}
+                        disabled={httpBusy || (offline && !httpStatus.running)}
                         aria-busy={httpBusy}
                         className={`h-8 px-3.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors text-white ${
                           httpStatus.running

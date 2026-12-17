@@ -69,6 +69,8 @@ import {
   PhyloTreeCanvas,
   type PhyloTreeCanvasHandle,
 } from "../../canvas/PhyloTreeCanvas";
+import { useStrictOffline } from "../../lib/offline";
+import { ExternalLinkAnchor } from "../common/ExternalLinkAnchor";
 import { createIntegrationTransport } from "../../lib/ai-client";
 import { useWorkbenchStore } from "../../store/workbench-store";
 import { useModalFocusTrap } from "../common";
@@ -231,6 +233,7 @@ export const Wave1ToolsModal: React.FC<Wave1ToolsModalProps> = ({
   initialTab = "databases",
   onClose,
 }) => {
+  const offline = useStrictOffline();
   const theme = useWorkbenchStore((s) => s.theme);
   const fontPreset = useWorkbenchStore((s) => s.fontPreset);
   const constructs = useWorkbenchStore((s) => s.constructs);
@@ -956,7 +959,7 @@ export const Wave1ToolsModal: React.FC<Wave1ToolsModalProps> = ({
 
                   <button
                     type="button"
-                    disabled={dbLoading || !dbQuery.trim()}
+                    disabled={offline || dbLoading || !dbQuery.trim()}
                     onClick={() => void handleDbSearchOrFetch()}
                     className="h-8 px-3.5 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
@@ -973,7 +976,7 @@ export const Wave1ToolsModal: React.FC<Wave1ToolsModalProps> = ({
                   {currentDbMeta.supportsSearch && (
                     <button
                       type="button"
-                      disabled={dbLoading || dbImportingId !== null || !dbQuery.trim()}
+                      disabled={offline || dbLoading || dbImportingId !== null || !dbQuery.trim()}
                       onClick={() => void handleDirectFetchAccession()}
                       className={subtleBtnClass}
                       title="Fetch exact accession directly without searching"
@@ -1049,7 +1052,7 @@ export const Wave1ToolsModal: React.FC<Wave1ToolsModalProps> = ({
                         (lastDbImport.pdbIds && lastDbImport.pdbIds.length > 0)) && (
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
                           {lastDbImport.alphaFoldId && (
-                            <a
+                            <ExternalLinkAnchor
                               href={`https://alphafold.ebi.ac.uk/entry/${encodeURIComponent(lastDbImport.alphaFoldId)}`}
                               target="_blank"
                               rel="noreferrer"
@@ -1057,10 +1060,10 @@ export const Wave1ToolsModal: React.FC<Wave1ToolsModalProps> = ({
                             >
                               AlphaFold: {lastDbImport.alphaFoldId}
                               <ExternalLink className="w-2.5 h-2.5" />
-                            </a>
+                            </ExternalLinkAnchor>
                           )}
                           {lastDbImport.pdbIds?.slice(0, 4).map((pdb) => (
-                            <a
+                            <ExternalLinkAnchor
                               key={pdb}
                               href={`https://www.rcsb.org/structure/${encodeURIComponent(pdb)}`}
                               target="_blank"
@@ -1069,14 +1072,14 @@ export const Wave1ToolsModal: React.FC<Wave1ToolsModalProps> = ({
                             >
                               PDB: {pdb}
                               <ExternalLink className="w-2.5 h-2.5" />
-                            </a>
+                            </ExternalLinkAnchor>
                           ))}
                         </div>
                       )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <a
+                    <ExternalLinkAnchor
                       href={lastDbImport.externalUrl}
                       target="_blank"
                       rel="noreferrer"
@@ -1084,7 +1087,7 @@ export const Wave1ToolsModal: React.FC<Wave1ToolsModalProps> = ({
                     >
                       Source
                       <ExternalLink className="w-3 h-3" />
-                    </a>
+                    </ExternalLinkAnchor>
                     <button
                       type="button"
                       onClick={onClose}
@@ -1142,7 +1145,7 @@ export const Wave1ToolsModal: React.FC<Wave1ToolsModalProps> = ({
                             )}
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <a
+                            <ExternalLinkAnchor
                               href={hit.url}
                               target="_blank"
                               rel="noreferrer"
@@ -1150,10 +1153,10 @@ export const Wave1ToolsModal: React.FC<Wave1ToolsModalProps> = ({
                               aria-label={`Open ${hit.id} externally`}
                             >
                               <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
+                            </ExternalLinkAnchor>
                             <button
                               type="button"
-                              disabled={importing}
+                              disabled={offline || importing}
                               onClick={() => void handleImportSearchHit(hit)}
                               className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                             >
@@ -1292,7 +1295,7 @@ export const Wave1ToolsModal: React.FC<Wave1ToolsModalProps> = ({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      disabled={ncbiBlastLoading || !blastQuery.trim()}
+                      disabled={offline || ncbiBlastLoading || !blastQuery.trim()}
                       onClick={() => void handleSubmitNcbiBlast()}
                       className={subtleBtnClass}
                     >
@@ -1349,7 +1352,7 @@ export const Wave1ToolsModal: React.FC<Wave1ToolsModalProps> = ({
                       <Copy className="w-3 h-3" />
                       Copy RID
                     </button>
-                    <a
+                    <ExternalLinkAnchor
                       href={ncbiBlastJob.statusUrl}
                       target="_blank"
                       rel="noreferrer"
@@ -1357,7 +1360,7 @@ export const Wave1ToolsModal: React.FC<Wave1ToolsModalProps> = ({
                     >
                       Open Results
                       <ExternalLink className="w-3 h-3" />
-                    </a>
+                    </ExternalLinkAnchor>
                   </div>
                 </div>
               )}

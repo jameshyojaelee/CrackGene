@@ -32,6 +32,7 @@ import {
   parseMultipleConstructs,
   searchWorkspace,
 } from "@pstash/bio-core";
+import { isStrictOffline, OFFLINE_MESSAGE } from "../../lib/offline";
 import { useWorkbenchStore } from "../../store/workbench-store";
 import { createIntegrationTransport } from "../../lib/ai-client";
 import { runAutoAnnotateAsync } from "../../workers/useBioWorker";
@@ -178,6 +179,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [isOpen]);
 
   const handleFetchExternal = async (rawInput: string) => {
+    if (isStrictOffline()) {
+      addToast({ kind: "info", title: OFFLINE_MESSAGE });
+      return;
+    }
     const parsedTarget = parseExternalTarget(rawInput);
     const trimmed = rawInput.trim().replace(/^fetch\s+/i, "").trim();
     if (!trimmed) return;

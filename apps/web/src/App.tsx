@@ -27,6 +27,7 @@ import {
   BioProposalDrawer,
   InlineAiBar,
 } from "./components/ai";
+import { isStrictOffline, syncOfflinePreference, useStrictOffline } from "./lib/offline";
 import { buildUiContextSnapshot } from "./lib/ai-client";
 import {
   ErrorBoundary,
@@ -61,6 +62,16 @@ function decodeBase64ToBytes(base64: string): Uint8Array {
 }
 
 export function App() {
+  const offline = useStrictOffline();
+  useEffect(() => {
+    window.addEventListener("storage", syncOfflinePreference);
+    return () => window.removeEventListener("storage", syncOfflinePreference);
+  }, []);
+
+  useEffect(() => {
+    if (offline) void getTauriInvoke()?.("oauth_pkce_cancel").catch(() => {});
+  }, [offline]);
+
   const constructs = useWorkbenchStore((s) => s.constructs);
   const openTabIds = useWorkbenchStore((s) => s.openTabIds);
   const constructRevisions = useWorkbenchStore((s) => s.constructRevisions);
@@ -644,7 +655,7 @@ export function App() {
 
   // Live WebSocket bridge listener (dynamic port lookup in Tauri via get_bridge_status / ws_bridge_status)
   useEffect(() => {
-    if (typeof WebSocket === "undefined" || typeof window === "undefined") return;
+    if (offline || typeof WebSocket === "undefined" || typeof window === "undefined") return;
     const isTauri = isTauriEnvironment();
     const params = new URLSearchParams(window.location.search);
     const liveParam = params.get("live");
@@ -709,7 +720,7 @@ export function App() {
     const connect = async () => {
       if (closedByCleanup) return;
       const targetUrl = await resolveBridgeUrl();
-      if (closedByCleanup) return;
+      if (closedByCleanup || isStrictOffline()) return;
       try {
         ws = new WebSocket(targetUrl);
       } catch {
@@ -717,6 +728,7 @@ export function App() {
       }
 
       ws.onopen = () => {
+        if (closedByCleanup || isStrictOffline()) return;
         backoffMs = 3000;
         useWorkbenchStore.getState().setWsBridgeStatus("connected");
         // Publish initial live UI context snapshot immediately on connect
@@ -746,6 +758,7 @@ export function App() {
       };
 
       ws.onmessage = (event) => {
+        if (closedByCleanup || isStrictOffline()) return;
         try {
           const parsed = JSON.parse(String(event.data)) as SyncEvent;
           if (parsed && typeof parsed.type === "string") {
@@ -799,11 +812,11 @@ export function App() {
       if (retryTimer) clearTimeout(retryTimer);
       ws?.close();
     };
-  }, []);
+  }, [offline]);
 
   // Silent daily GitHub Release update check on Tauri desktop launch
   useEffect(() => {
-    if (!isTauriEnvironment()) return;
+    if (!isTauriEnvironment() || isStrictOffline()) return;
     const timer = setTimeout(() => {
       void useWorkbenchStore.getState().checkForUpdates({ silent: true });
     }, 4000);
@@ -812,6 +825,7 @@ export function App() {
 
   // Broadcast live UI context snapshot to Tauri WS hub whenever active construct / selection changes
   useEffect(() => {
+    if (offline) return;
     const invoke = getTauriInvoke();
     if (!invoke) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -854,7 +868,7 @@ export function App() {
       if (timer) clearTimeout(timer);
       unsub();
     };
-  }, []);
+  }, [offline]);
 
   const isDark = theme === "dark";
 

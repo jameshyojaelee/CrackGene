@@ -29,6 +29,7 @@ import {
   formatBpLength,
   resolveVerificationStatus,
 } from "./types";
+import { ExternalLinkAnchor } from "../common/ExternalLinkAnchor";
 import { getRailTheme } from "./themeClasses";
 import { VerificationStatusIcon } from "../common";
 
@@ -407,7 +408,7 @@ function renderInlineMarkdown(
       const safeHref = linkMatch ? sanitizeMarkdownUrl(linkMatch[2]) : null;
       if (linkMatch && safeHref) {
         nodes.push(
-          <a
+          <ExternalLinkAnchor
             key={key}
             href={safeHref}
             target="_blank"
@@ -419,7 +420,7 @@ function renderInlineMarkdown(
             }`}
           >
             {linkMatch[1]}
-          </a>,
+          </ExternalLinkAnchor>,
         );
       } else {
         nodes.push(token);
