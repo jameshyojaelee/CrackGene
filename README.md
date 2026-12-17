@@ -92,6 +92,14 @@ git clone https://github.com/jameshyojaelee/pStash.git && cd pStash
 npm install && npm run dev:web
 ```
 
+### Strict offline mode
+
+In **Settings → General**, enable **Strict offline mode** before opening sensitive files. The desktop and web workbenches remember this opt-in separately in local storage. The **Offline** indicator shows when it is active. Turning it off keeps your existing update and integration preferences.
+
+The workbench blocks new integration requests (including local HTTP services), remote searches and fallbacks, update checks, OAuth sign-in, Drive sync and external links. It disconnects collaboration and the workbench's live bridge client. Local editing, native indexes and file exports remain available.
+
+This is an application preference. Native requests already dispatched may finish. The setting does not stop the desktop loopback listener, running MCP servers, terminal commands, standalone clients or third-party folder sync. Use OS network controls when you need process-level isolation.
+
 <a id="cli--ai-agents"></a>
 
 **CLI & MCP Server (Claude Code, Codex, Antigravity):**

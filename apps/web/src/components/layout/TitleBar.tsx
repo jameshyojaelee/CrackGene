@@ -49,6 +49,7 @@ import {
   formatShortcut,
   isTauriEnvironment,
 } from "../common";
+import { useStrictOffline } from "../../lib/offline";
 import { formatPlatformLabel, openReleaseDownload } from "../../lib/update-checker";
 
 const isTauriEnv = isTauriEnvironment();
@@ -129,6 +130,7 @@ export const TitleBar: React.FC = () => {
   const openWizard = useWorkbenchStore((s) => s.openWizard);
   const undo = useWorkbenchStore((s) => s.undo);
   const redo = useWorkbenchStore((s) => s.redo);
+  const offline = useStrictOffline();
   const updateInfo = useWorkbenchStore((s) => s.updateInfo);
   const updateSkippedVersion = useWorkbenchStore((s) => s.updateSkippedVersion);
   const updateChecking = useWorkbenchStore((s) => s.updateChecking);
@@ -340,11 +342,11 @@ export const TitleBar: React.FC = () => {
 
       {/* Center-Left: Keyboard-Accessible Construct Tablist + Non-Scrolling Native Drag Spacer (M5) */}
       <div className="flex-1 min-w-0 h-full flex items-center gap-1">
-        <div className="min-w-0 max-w-full flex items-center gap-1 overflow-x-auto no-scrollbar py-1">
+        <div className="min-w-0 max-w-full flex items-center gap-1 py-1">
           <div
             role="tablist"
             aria-label="Open constructs"
-            className="flex items-center gap-1 min-w-0"
+            className="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar"
           >
           {openTabs.map((construct, tabIdx) => {
             const isActive = construct.id === activeConstructId;
@@ -983,8 +985,23 @@ export const TitleBar: React.FC = () => {
           </span>
         )}
 
+        {offline && (
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            title="Strict offline mode is on · Settings → General"
+            className={`h-7 px-2 rounded-full border text-[11px] font-medium cursor-pointer transition-colors ${
+              isDark
+                ? "bg-amber-500/15 border-amber-400/40 text-amber-200 hover:bg-amber-500/25"
+                : "bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100"
+            }`}
+          >
+            Offline
+          </button>
+        )}
+
         {/* Available Release Update Pill */}
-        {updateInfo?.updateAvailable && updateInfo.latestVersion !== updateSkippedVersion && (
+        {!offline && updateInfo?.updateAvailable && updateInfo.latestVersion !== updateSkippedVersion && (
           <div ref={updateMenuRef} className="relative">
             <button
               type="button"
@@ -1219,7 +1236,7 @@ export const TitleBar: React.FC = () => {
               <button
                 type="button"
                 role="menuitem"
-                disabled={updateChecking}
+                disabled={offline || updateChecking}
                 onClick={() => {
                   setHelpMenuOpen(false);
                   void checkForUpdates({ force: true, silent: false });

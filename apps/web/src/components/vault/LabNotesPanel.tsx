@@ -34,6 +34,7 @@ import {
 } from "./types";
 import { getRailTheme } from "./themeClasses";
 import { VerificationStatusIcon } from "../common";
+import { ExternalLinkAnchor } from "../common/ExternalLinkAnchor";
 
 type EditorViewMode = "edit" | "preview" | "split";
 
@@ -410,7 +411,7 @@ function renderInlineMarkdown(
       const safeHref = linkMatch ? sanitizeMarkdownUrl(linkMatch[2]) : null;
       if (linkMatch && safeHref) {
         nodes.push(
-          <a
+          <ExternalLinkAnchor
             key={key}
             href={safeHref}
             target="_blank"
@@ -422,7 +423,7 @@ function renderInlineMarkdown(
             }`}
           >
             {linkMatch[1]}
-          </a>,
+          </ExternalLinkAnchor>,
         );
       } else {
         nodes.push(token);

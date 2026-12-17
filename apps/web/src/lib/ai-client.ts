@@ -29,6 +29,7 @@ import {
   sliceCircular,
   translateDna,
 } from "@pstash/bio-core";
+import { requireOnline, workbenchFetch } from "./offline";
 import { getTauriInvoke } from "../components/common";
 
 export type AiProviderMode =
@@ -186,6 +187,7 @@ export const AI_PROVIDER_DEFAULTS: Record<AiProviderMode, { label: string; defau
  */
 export function createIntegrationTransport(): HttpTransport {
   return async (req) => {
+    requireOnline();
     const invoke = getTauriInvoke();
     if (invoke) {
       const res = await invoke<HttpTransportResponse>(
@@ -206,7 +208,7 @@ export function createIntegrationTransport(): HttpTransport {
       req.bodyBase64 !== undefined
         ? new Uint8Array(base64ToBytes(req.bodyBase64))
         : req.body;
-    const resp = await fetch(req.url, {
+    const resp = await workbenchFetch(req.url, {
       method: req.method,
       headers: req.headers,
       body: rawBody,

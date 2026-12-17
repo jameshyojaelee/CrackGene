@@ -89,6 +89,7 @@ import {
   resolveFontPreset,
   resolveUiScale,
 } from "../canvas";
+import { isStrictOffline } from "../lib/offline";
 import { getTauriInvoke } from "../components/common/platform";
 import {
   MAX_BENCH_GEL_BROWSER_BYTES,
@@ -2035,7 +2036,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     const silent = Boolean(options?.silent);
     const force = Boolean(options?.force);
     const state = get();
-    if (state.updateChecking) return state.updateInfo;
+    if (isStrictOffline() || state.updateChecking) return state.updateInfo;
     if (!force) {
       if (
         !shouldAutoCheckForUpdates(

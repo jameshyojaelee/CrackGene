@@ -27,6 +27,7 @@ import {
   saveGoogleOAuthSession,
 } from "../../lib/ai-client";
 import { rasterizeConstructMapPng } from "../../lib/snapshot-png";
+import { useStrictOffline } from "../../lib/offline";
 import { useWorkbenchStore } from "../../store/workbench-store";
 import { getTauriInvoke } from "../common";
 
@@ -38,6 +39,7 @@ interface LocalDriveFolder {
 }
 
 export const IntegrationsSettingsTab: React.FC<{ isDark: boolean }> = ({ isDark }) => {
+  const offline = useStrictOffline();
   const aiProviderConfig = useWorkbenchStore((s) => s.aiProviderConfig);
   const setAiProviderConfig = useWorkbenchStore((s) => s.setAiProviderConfig);
   const notionConfig = useWorkbenchStore((s) => s.notionConfig);
@@ -437,7 +439,7 @@ export const IntegrationsSettingsTab: React.FC<{ isDark: boolean }> = ({ isDark 
           />
           <button
             type="button"
-            disabled={testingNotion}
+            disabled={offline || testingNotion}
             onClick={() => void handleTestNotion()}
             className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
           >
@@ -568,9 +570,9 @@ export const IntegrationsSettingsTab: React.FC<{ isDark: boolean }> = ({ isDark 
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={notionSyncBusy !== null}
+              disabled={offline || notionSyncBusy !== null}
               onClick={() => void handleNotionDbSync(true)}
-              className={`h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+              className={`h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
                 isDark
                   ? "border-white/[0.12] bg-[#131722] text-slate-200 hover:bg-white/[0.06]"
                   : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
@@ -586,9 +588,9 @@ export const IntegrationsSettingsTab: React.FC<{ isDark: boolean }> = ({ isDark 
 
             <button
               type="button"
-              disabled={notionSyncBusy !== null}
+              disabled={offline || notionSyncBusy !== null}
               onClick={() => void handleNotionDbSync(false)}
-              className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
             >
               {notionSyncBusy === "sync" ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -730,9 +732,9 @@ export const IntegrationsSettingsTab: React.FC<{ isDark: boolean }> = ({ isDark 
               />
               <button
                 type="button"
-                disabled={oauthBusy !== null}
+                disabled={offline || oauthBusy !== null}
                 onClick={() => void handleGoogleOAuthPkce()}
-                className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-medium shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 {oauthBusy === "google" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Sign in (PKCE)"}
               </button>

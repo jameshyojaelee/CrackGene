@@ -37,6 +37,7 @@ import {
   type WholeGenomeOffTargetReport,
 } from "@pstash/bio-core";
 import { CAS_ENZYMES } from "@pstash/bio-data";
+import { useStrictOffline, workbenchFetch } from "../../lib/offline";
 import { createIntegrationTransport } from "../../lib/ai-client";
 import { getTauriInvoke } from "../common/platform";
 import type { InspectorPanelProps } from "./types";
@@ -168,6 +169,7 @@ export const CrisprPanel: React.FC<
   onAddPrimer,
   onLogToTodaysNote,
 }) => {
+  const offline = useStrictOffline();
   const p = getPanelPalette(theme);
 
   const [casEnzyme, setCasEnzyme] = useState<CasEnzymeType>(() =>
@@ -241,14 +243,19 @@ export const CrisprPanel: React.FC<
   useEffect(() => {
     const tauriInvoke = getTauriInvoke();
     const wantsHttpProbe =
+      !offline &&
       !tauriInvoke &&
       referenceGenome !== "local" &&
       referenceGenome !== "custom_fasta";
-    if (!tauriInvoke && !wantsHttpProbe) return;
+    if (!tauriInvoke && !wantsHttpProbe) {
+      if (offline) setInstalledGenomes([]);
+      return;
+    }
 
     let active = true;
     void listAvailableGenomes({
       tauriInvoke,
+      fetchImpl: workbenchFetch,
       apiBaseUrl: wantsHttpProbe ? DEFAULT_GENOME_API_URL : undefined,
     }).then((list) => {
       if (active) setInstalledGenomes(list);
@@ -256,7 +263,7 @@ export const CrisprPanel: React.FC<
     return () => {
       active = false;
     };
-  }, [referenceGenome, genomeIndexReloadKey]);
+  }, [offline, referenceGenome, genomeIndexReloadKey]);
 
   const casSpec = CAS_ENZYMES[casEnzyme];
   const gcBoundsInvalid = minGc > maxGc;
@@ -466,10 +473,11 @@ export const CrisprPanel: React.FC<
       maxOnlineGuides: onlineGuideCap,
       fastaText:
         referenceGenome === "custom_fasta" ? customFasta?.text : undefined,
-      apiBaseUrl: hasLocalGenomeApi ? DEFAULT_GENOME_API_URL : undefined,
+      fetchImpl: workbenchFetch,
+      apiBaseUrl: !offline && hasLocalGenomeApi ? DEFAULT_GENOME_API_URL : undefined,
       tauriInvoke,
       httpTransport: createIntegrationTransport(),
-      onlineFallback: true,
+      onlineFallback: !offline,
       signal: controller.signal,
       onProgress: (done, total) => {
         if (active) setGenomeProgress({ done, total });
@@ -514,6 +522,7 @@ export const CrisprPanel: React.FC<
       controller.abort();
     };
   }, [
+    offline,
     referenceGenome,
     customFasta,
     crisprResult.guides,
@@ -1014,7 +1023,7 @@ export const CrisprPanel: React.FC<
                       ? "Indexed"
                       : genomeSource === "gggenome"
                         ? "Live (GGGenome)"
-                        : getGGGenomeDatabaseId(referenceGenome, casEnzyme)
+                        : !offline && getGGGenomeDatabaseId(referenceGenome, casEnzyme)
                           ? "Live / Index"
                           : "Local Index"}
                 </span>

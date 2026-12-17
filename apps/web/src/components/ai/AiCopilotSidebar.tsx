@@ -49,6 +49,7 @@ import {
   loadGoogleOAuthSession,
   runCopilotTurn,
 } from "../../lib/ai-client";
+import { useStrictOffline } from "../../lib/offline";
 import { useWorkbenchStore } from "../../store/workbench-store";
 import { getTauriInvoke } from "../common";
 
@@ -73,6 +74,7 @@ export const AiCopilotSidebar: React.FC = () => {
   const verificationReports = useWorkbenchStore((s) => s.verificationReports);
   const bioProposals = useWorkbenchStore((s) => s.bioProposals);
   const wsBridgeStatus = useWorkbenchStore((s) => s.wsBridgeStatus);
+  const offline = useStrictOffline();
   const theme = useWorkbenchStore((s) => s.theme);
   const aiProviderConfig = useWorkbenchStore((s) => s.aiProviderConfig);
   const notionConfig = useWorkbenchStore((s) => s.notionConfig);
@@ -1309,7 +1311,7 @@ export const AiCopilotSidebar: React.FC = () => {
               {googleConfig.localDriveFolderPath && (
                 <button
                   type="button"
-                  disabled={!activeConstruct || syncBusy !== null}
+                  disabled={offline || !activeConstruct || syncBusy !== null}
                   onClick={() => void handleSyncToLocalDrive()}
                   className="w-full h-7 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
                 >

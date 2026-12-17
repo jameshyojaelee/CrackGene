@@ -33,6 +33,7 @@ import {
   useDevicePixelRatio,
 } from "../../canvas/theme";
 import { createIntegrationTransport } from "../../lib/ai-client";
+import { useStrictOffline } from "../../lib/offline";
 
 export type Protein3DColorMode = "plddt" | "chain" | "rainbow";
 
@@ -396,6 +397,7 @@ export const Protein3DViewer: React.FC<Protein3DViewerProps> = ({
   const [colorMode, setColorMode] = useState<Protein3DColorMode>("plddt");
   const [lookupId, setLookupId] = useState<string>(initialUniProtId ?? initialPdbId ?? "P42212");
   const [loading, setLoading] = useState(false);
+  const offline = useStrictOffline();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
 
@@ -1047,7 +1049,7 @@ export const Protein3DViewer: React.FC<Protein3DViewerProps> = ({
             />
             <button
               type="button"
-              disabled={loading}
+              disabled={offline || loading}
               onClick={handleSmartLookup}
               className="inline-flex items-center gap-1 bg-indigo-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
               title="Fetch from AlphaFold DB (UniProt ID) or RCSB (4-char PDB ID)"
@@ -1059,9 +1061,9 @@ export const Protein3DViewer: React.FC<Protein3DViewerProps> = ({
 
           <button
             type="button"
-            disabled={loading}
+            disabled={offline || loading}
             onClick={() => void fetchAlphaFold(lookupId)}
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium ${
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium disabled:opacity-50 ${
               isDark
                 ? "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
                 : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
@@ -1074,9 +1076,9 @@ export const Protein3DViewer: React.FC<Protein3DViewerProps> = ({
 
           <button
             type="button"
-            disabled={loading}
+            disabled={offline || loading}
             onClick={() => void fetchRcsbPdb(lookupId)}
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium ${
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium disabled:opacity-50 ${
               isDark
                 ? "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
                 : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"

@@ -22,6 +22,7 @@ import {
   PstashSyncClient,
   type PresenceEntry,
 } from "@pstash/sync-client";
+import { isStrictOffline, useStrictOffline, workbenchFetch } from "../../lib/offline";
 import { useWorkbenchStore } from "../../store/workbench-store";
 import { useModalFocusTrap } from "../common";
 
@@ -246,6 +247,7 @@ export const MultiplayerPresenceBar: React.FC<MultiplayerPresenceBarProps> = ({
   const clientIdRef = useRef<string>(
     `web-${Math.random().toString(36).slice(2, 10)}`,
   );
+  const offline = useStrictOffline();
   const syncClientRef = useRef<PstashSyncClient | null>(null);
 
   useModalFocusTrap(isOpen, dialogRef, onClose);
@@ -331,7 +333,16 @@ export const MultiplayerPresenceBar: React.FC<MultiplayerPresenceBarProps> = ({
     setConnectionError(null);
   }, []);
 
+  useEffect(
+    () =>
+      useStrictOffline.subscribe((enabled) => {
+        if (enabled) handleDisconnect();
+      }),
+    [handleDisconnect],
+  );
+
   const handleConnect = useCallback(() => {
+    if (isStrictOffline()) return;
     const rawWsUrl = prefs.wsUrl.trim() || DEFAULT_SYNC_WS_URL;
     let normalizedWsUrl: string;
     try {
@@ -353,6 +364,7 @@ export const MultiplayerPresenceBar: React.FC<MultiplayerPresenceBarProps> = ({
     try {
       const docId = activeConstruct?.id ?? "workspace-room";
       const client = new PstashSyncClient({
+        fetchImpl: workbenchFetch,
         baseUrl: deriveHttpBaseUrl(normalizedWsUrl),
         wsUrl: normalizedWsUrl,
         token: prefs.token.trim() || "dev-local-token",
@@ -750,10 +762,11 @@ export const MultiplayerPresenceBar: React.FC<MultiplayerPresenceBarProps> = ({
                 ) : (
                   <button
                     type="button"
+                    disabled={offline}
                     onClick={handleConnect}
-                    className="rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-500 transition-colors"
+                    className="rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-500 disabled:opacity-50 transition-colors"
                   >
-                    Connect WS
+                    {offline ? "Offline" : "Connect WS"}
                   </button>
                 )}
               </div>

@@ -54,8 +54,10 @@ import {
 import type { RegistryEntity } from "@pstash/lims-core";
 import { CircularMapCanvas, LinearMapCanvas } from "../../canvas";
 import { createIntegrationTransport } from "../../lib/ai-client";
+import { OFFLINE_MESSAGE, isStrictOffline, useStrictOffline } from "../../lib/offline";
 import { useWorkbenchStore } from "../../store/workbench-store";
 import { VerificationStatusIcon } from "../common";
+import { ExternalLinkAnchor } from "../common/ExternalLinkAnchor";
 import {
   LIMS_STORAGE_KEY,
   LIMS_UPDATED_EVENT,
@@ -380,7 +382,7 @@ function renderInlineMarkdown(
       const safeHref = linkMatch ? sanitizeMarkdownUrl(linkMatch[2]) : null;
       if (linkMatch && safeHref) {
         nodes.push(
-          <a
+          <ExternalLinkAnchor
             key={key}
             href={safeHref}
             target="_blank"
@@ -390,7 +392,7 @@ function renderInlineMarkdown(
             }`}
           >
             {linkMatch[1]}
-          </a>,
+          </ExternalLinkAnchor>,
         );
       } else {
         nodes.push(token);
@@ -425,6 +427,7 @@ export const SplitNotebookView: React.FC<SplitNotebookViewProps> = ({
   const fontPreset = useWorkbenchStore((s) => s.fontPreset);
   const colorBlindSafe = useWorkbenchStore((s) => s.colorBlindSafe);
   const notionConfig = useWorkbenchStore((s) => s.notionConfig);
+  const offline = useStrictOffline();
 
   const selectNote = useWorkbenchStore((s) => s.selectNote);
   const createNote = useWorkbenchStore((s) => s.createNote);
@@ -825,6 +828,10 @@ export const SplitNotebookView: React.FC<SplitNotebookViewProps> = ({
         `# ${activeNote.title}\n\n${activeNote.content}`,
         "ELN Note Markdown for Notion",
       );
+      return;
+    }
+    if (isStrictOffline()) {
+      addToast({ kind: "info", title: OFFLINE_MESSAGE });
       return;
     }
     setNotionBusy(true);
@@ -1720,7 +1727,7 @@ export const SplitNotebookView: React.FC<SplitNotebookViewProps> = ({
             <button
               type="button"
               onClick={() => void handlePushToNotion()}
-              disabled={!activeNote || notionBusy}
+              disabled={!activeNote || notionBusy || (offline && Boolean(notionConfig.token && notionConfig.defaultParentId))}
               className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-40 ${t.buttonSecondary}`}
               title={
                 notionConfig.token && notionConfig.defaultParentId
