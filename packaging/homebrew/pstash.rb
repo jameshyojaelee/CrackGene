@@ -1,6 +1,6 @@
 cask "pstash" do
   version "0.1.5"
-  sha256 :no_check
+  sha256 "79c30eaec64080322e314fbbcd8a33537c136e06f2c04abc04d1d4da6e0c9749"
 
   url "https://github.com/jameshyojaelee/pStash/releases/download/v#{version}/pStash_#{version}_universal.dmg"
   name "pStash"
