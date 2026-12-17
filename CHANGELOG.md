@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.2.1] - 2026-12-17
+
+### Added
+
+- **Guided Auto-OS Download Portal & Live GitHub Pages Web Workbench (`.github/workflows/pages.yml`, `apps/web/download/`, `apps/web/src/download/`):** Published the browser-ready pStash Web Workbench (`https://jameshyojaelee.github.io/pStash/`) and an auto-OS-detecting download portal (`https://jameshyojaelee.github.io/pStash/download/` for macOS, Windows, and Linux) styled in bundled IBM Plex Sans/Mono, plus versionless release asset aliases (`pStash-macOS.dmg`, `pStash-Windows-Setup.exe`, `pStash-Windows.msi`, `pStash-Linux-x64.deb`, `pStash-Linux-x64.AppImage`).
+- **Offline IDT/Twist DNA Order Planner (`order.ts`, `OrderModal.tsx`, CLI `pstash order`, MCP `plan_order` / `export_order_sheet`, PR #6):** Added offline oligo/gene-fragment/clonal-gene synthesis planning across IDT and Twist rules with DOM/TSV/CSV order-sheet export, lifting the MCP tool suite to `54` tools.
+- **Opt-In Strict Offline Mode (`workbench-store.ts`, `GeneralSettingsTab.tsx`, PR #8):** Added a persisted **Strict offline mode** toggle in **Settings → General** (with an active **Offline** status pill) blocking remote fetches, integration requests, update checks, and live collaboration/bridge connections while preserving offline editing, local indexes, and file exports.
+- **Map ↔ Sequence Drag-Selection Sync & Per-Construct Scroll Memory (`sequence-scroll-memory.ts`, `SequenceCanvas.tsx`, `SplitWorkbench.tsx`, `SelectionHud.tsx`, Issue #9):** Drag-selecting or resizing ranges on the Circular or Linear map now scrolls Sequence view cleanly in Split view and focuses the selected locus when switching **Map → Sequence**; switching **Sequence → Map → Sequence** without a new selection restores each construct's last visible top base position across pane-width and track changes.
+
+### Fixed
+
+- **Ubuntu 22.04 LTS (`glibc 2.35`) AppImage Build & Linux WebKitGTK Guard (`release.yml`, `ci.yml`, `main.rs`, `AppImage/appimage.github.io#13860`):** Pinned Linux CI and AppImage bundling from `ubuntu-latest` (`glibc 2.43`) to `ubuntu-22.04` (`glibc 2.35`) with an automated `objdump` symbol-ceiling check and added a `WEBKIT_DISABLE_DMABUF_RENDERER=1` fallback on Linux NVIDIA drivers and headless `/dev/dri`-free environments.
+- **Homebrew Cask SHA-256 Pinning (`packaging/homebrew/pstash.rb`, PR #7):** Pinned verified universal macOS `.dmg` SHA-256 checksums for reproducible Homebrew Cask installs.
+
+---
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
