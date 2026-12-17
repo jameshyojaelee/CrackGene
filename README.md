@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6D28D9?style=flat-square" alt="MIT License" /></a>
   <a href="https://github.com/jameshyojaelee/pStash/releases/latest"><img src="https://img.shields.io/badge/Desktop-macOS%20%7C%20Windows%20%7C%20Linux-0D9488?style=flat-square" alt="macOS, Windows, and Linux Desktop" /></a>
   <a href="docs/FORMAT_SPEC.md"><img src="https://img.shields.io/badge/Formats-25%2B-4F46E5?style=flat-square" alt="25+ Bio Formats" /></a>
-  <a href="docs/AGENT_INTEGRATION.md"><img src="https://img.shields.io/badge/MCP-52%20Tools-059669?style=flat-square" alt="52-Tool MCP Server" /></a>
+  <a href="docs/AGENT_INTEGRATION.md"><img src="https://img.shields.io/badge/MCP-54%20Tools-059669?style=flat-square" alt="54-Tool MCP Server" /></a>
 </p>
 
 <br />
@@ -30,7 +30,7 @@
 </p>
 <p>
   <a href="#cli--ai-agents">
-    <img src="docs/assets/btn-cli.svg" alt="CLI & 52-Tool MCP Server" height="48" />
+    <img src="docs/assets/btn-cli.svg" alt="CLI & 54-Tool MCP Server" height="48" />
   </a>
   &nbsp;
   <a href="#run-locally">
@@ -61,7 +61,7 @@
 - **Plasmid Maps & Sequence Editor** — Retina circular/linear maps, 6-frame translation, Dark & Light print SVG export.
 - **Lossless 25+ Format Codecs** — Full Read/Write for SnapGene `.dna`/`.rna`/`.prot`, GenBank, ApE, FASTA, plus `.ab1` Sanger Contigs & Nanopore FASTQ.
 - **In-Silico Cloning & QC** — Golden Gate + 1-click domestication, Gibson, PCR/SDM, CRISPR, Sanger `.ab1` Contigs & Nanopore verification, virtual gels.
-- **Local-First & AI-Native** — Offline `.pstash.json` vaults, Git `.dna` diffing, `pstash` CLI (`--json`), and 52-tool MCP server with live canvas sync.
+- **Local-First & AI-Native** — Offline `.pstash.json` vaults, Git `.dna` diffing, `pstash` CLI (`--json`), and 54-tool MCP server with live canvas sync.
 
 ---
 
@@ -128,7 +128,7 @@ npm run typecheck && npm test
 - `packages/crispr-index` — Rust 2-bit packed 4-mer seed-partition index builder & whole-genome CRISPR off-target screener
 - `packages/genome-api` — Local whole-genome off-target & reference sequence HTTP service
 - `packages/lims-core` — Local-first LIMS registry, freezer/plate inventory & liquid-handler worklist engine
-- `packages/mcp-server` — 52-tool STDIO/HTTP MCP server + live WebSocket bridge
+- `packages/mcp-server` — 54-tool STDIO/HTTP MCP server + live WebSocket bridge
 - `packages/cli` — `pstash` CLI (`--json`, `--sync`, `git-init`, `install-agent`)
 - `packages/plugin-sdk` — Official Plugin & Bio-Pack SDK for custom enzymes, feature packs & exporters
 - `packages/sync-client` — Real-time collaborative vault sync client

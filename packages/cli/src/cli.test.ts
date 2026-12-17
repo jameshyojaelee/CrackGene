@@ -1387,4 +1387,209 @@ describe("@pstash/cli E2E", () => {
       }
     }
   });
+
+  it("pstash order: plan (table + slices + reuse of a past sheet + save constructs), export, check-twist, check-idt, import", () => {
+    const dna = (n: number, seed: number) => {
+      let x = seed;
+      let out = "";
+      for (let i = 0; i < n; i++) {
+        x = (x * 1103515245 + 12345) & 0x7fffffff;
+        out += "ACGT"[(x >> 16) & 3];
+      }
+      return out;
+    };
+    const dir = path.join(tmpDir, "order");
+    const vault = path.join(dir, "vault");
+    fs.mkdirSync(vault, { recursive: true });
+    const insert = `GAATTC${dna(330, 21)}AAGCTT`;
+    const frag = dna(420, 41);
+    const table = path.join(dir, "constructs.tsv");
+    fs.writeFileSync(
+      table,
+      [
+        "construct_id\tstrategy\tbackbone\tinsert\tenzymes\tverify_enzymes\tfwd_primer\trev_primer",
+        `A1\trestriction_swap\tpUC19\t${insert}\tEcoRI+HindIII\tEcoRI;HindIII\t\t`,
+        `A2\tpcr_amplicon\tpUC19\t\t\t\t${PUC19_CONSTRUCT.sequence.slice(1000, 1025)}\t${reverseComplement(PUC19_CONSTRUCT.sequence.slice(1500, 1525))}`,
+        `A3\tgibson\tpUC19:1-2000\tpET28a-eGFP:1500-2300:rc\t\t\t\t`,
+        `A4\tdirect_fragment\t\t${frag}\t\t\t\t`,
+      ].join("\n") + "\n",
+    );
+    const out1 = path.join(dir, "out1");
+    const plan = runCliJson<{
+      ok: boolean;
+      constructs: Array<{ constructId: string; qcStatus: string; productBp: number }>;
+      files: string[];
+      outDir: string;
+      orderBlocks: Array<{ bucket: string; ordered: number }>;
+      savedConstructs: Array<{ id: string; path: string }>;
+    }>(["order", "plan", table, "--out", out1, "--vault", vault, "--save-constructs", "--json"]);
+    const run1 = plan.outDir;
+    expect(path.dirname(run1)).toBe(out1);
+    expect(path.basename(run1)).toMatch(/^run-\d{8}T\d{6}Z-[0-9a-f]{8}$/);
+    expect(plan.ok).toBe(true);
+    for (const c of plan.constructs) expect(c.qcStatus, c.constructId).toMatch(/^(OK|WARN)/);
+    expect(plan.constructs[1].productBp).toBe(525);
+    for (const f of ["idt_oligos.csv", "twist_gene_fragments.csv", "pcr_reactions.tsv", "cloning_summary.tsv", "expected_gel.svg", "order_summary.md", "order_ledger.json"]) {
+      expect(plan.files).toContain(f);
+      expect(fs.existsSync(path.join(run1, f)), f).toBe(true);
+    }
+    const ledger = JSON.parse(fs.readFileSync(path.join(run1, "order_ledger.json"), "utf8")) as { input: { sha256: string }; emitted: Array<{ file: string; sha256: string }> };
+    expect(ledger.input.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(ledger.emitted.length).toBeGreaterThan(5);
+    expect(plan.savedConstructs.length).toBe(4);
+    for (const s of plan.savedConstructs) expect(fs.existsSync(s.path)).toBe(true);
+
+    // the sheets just produced count as owned: nothing is ordered twice
+    const out2 = path.join(dir, "out2");
+    const again = runCliJson<{ ok: boolean; orderBlocks: Array<{ ordered: number }>; files: string[] }>([
+      "order", "plan", table, "--out", out2,
+      "--inventory", path.join(run1, "idt_oligos.csv"), "--inventory", path.join(run1, "twist_gene_fragments.csv"), "--json",
+    ]);
+    expect(again.orderBlocks.every((b) => b.ordered === 0)).toBe(true);
+    expect(again.files.some((f) => /^(idt_|twist_)/.test(f))).toBe(false);
+
+    // flag combinations and bad input
+    expect(runCliCmd(["order", "plan", table, "--out", path.join(dir, "o3"), "--save-constructs", "--json"]).stdout).toMatch(/needs --vault/);
+    expect(runCliCmd(["order", "plan", table, "--out", path.join(dir, "o3"), "--sync", "--json"]).stdout).toMatch(/--save-constructs/);
+    const badTable = path.join(dir, "bad.tsv");
+    fs.writeFileSync(badTable, "name\tstrategy\nX\tnope\n");
+    const bad = runCliCmd(["order", "plan", badTable, "--out", path.join(dir, "o4"), "--json"]);
+    expect(bad.status).toBe(1);
+    expect(bad.stdout).toMatch(/unknown strategy/);
+
+    // export: fail closed, reuse, injection
+    const items = path.join(dir, "items.csv");
+    fs.writeFileSync(items, `Name,Sequence\nf1,${frag}\nf2,${dna(100, 3)}\n`);
+    const short = runCliCmd(["order", "export", items, "--format", "twist_gene_fragments_csv", "--json"]);
+    expect(short.status).toBe(1);
+    expect(short.stdout).toMatch(/outside the Twist gene fragment range/);
+    fs.writeFileSync(items, `Name,Sequence\nf1,${frag}\n`);
+    const exp = runCliJson<{ ok: boolean; ordered: string[]; written: string[] }>(["order", "export", items, "--format", "twist_gene_fragments_csv", "--out", path.join(dir, "tw.csv"), "--json"]);
+    expect(exp.ordered).toEqual(["f1"]);
+    expect(fs.readFileSync(path.join(dir, "tw.csv"), "utf8")).toBe(`Name,Sequence\nf1,${frag}\n`);
+    const owned = runCliJson<{ ordered: string[]; reused: Array<{ name: string }> }>(["order", "export", items, "--format", "twist_gene_fragments_csv", "--inventory", path.join(dir, "tw.csv"), "--json"]);
+    expect(owned.ordered).toEqual([]);
+    expect(owned.reused[0].name).toBe("f1");
+    fs.writeFileSync(items, `Name,Sequence\n=cmd|calc,${dna(30, 2)}\n`);
+    expect(runCliCmd(["order", "export", items, "--format", "idt_bulk_csv", "--json"]).status).toBe(1);
+
+    // check-twist / check-idt
+    const fa = path.join(dir, "blocks.fasta");
+    fs.writeFileSync(fa, `>ok_block\n${dna(400, 9)}\n>short_block\n${dna(100, 9)}\n>homopolymer\n${dna(200, 6)}AAAAAAAAAAAA${dna(200, 7)}\n`);
+    // a FAIL result exits 1 so scripts can gate on it; the JSON is still printed
+    const twRun = runCliCmd(["order", "check-twist", fa, "--json", "--out", path.join(dir, "tw_limits.tsv")]);
+    expect(twRun.status).toBe(1);
+    const tw = JSON.parse(twRun.stdout) as { ok: boolean; counts: { fail: number }; reports: Array<{ name: string; overall: string }> };
+    expect(tw.counts.fail).toBeGreaterThanOrEqual(1);
+    expect(tw.ok).toBe(false); // ok matches the non-zero exit code
+    expect(tw.reports.find((r) => r.name === "short_block")!.overall).toBe("FAIL");
+    expect(fs.readFileSync(path.join(dir, "tw_limits.tsv"), "utf8").split("\n")[0]).toContain("avg_GC_pct");
+    const idt = JSON.parse(runCliCmd(["order", "check-idt", fa, "--kind", "gblock", "--json"]).stdout) as { basis: string; reports: Array<{ name: string; overall: string; atHomopolymerStatus: string }> };
+    expect(idt.basis).toBe("offline_published_guidelines");
+    expect((idt as unknown as { ok: boolean }).ok).toBe(false);
+    expect(idt.reports.find((r) => r.name === "short_block")!.overall).toBe("FAIL");
+    expect(idt.reports.find((r) => r.name === "homopolymer")!.atHomopolymerStatus).toBe("FLAG");
+    const goodFa = path.join(dir, "good.fasta");
+    fs.writeFileSync(goodFa, `>g\n${dna(400, 9)}\n`);
+    const good = runCliCmd(["order", "check-idt", goodFa, "--kind", "gblock", "--json"]);
+    expect(JSON.parse(good.stdout).ok).toBe(good.status === 0);
+    expect(runCliCmd(["order", "check-idt", fa, "--kind", "bogus", "--json"]).status).toBe(1);
+    const human = runCliCmd(["order", "check-idt", fa, "--kind", "gblock"]);
+    expect(human.stdout).toMatch(/not the live IDT Complexity Score/);
+
+    // import: oligos and fragments go into the vault once
+    const sheet = path.join(dir, "past_order.csv");
+    fs.writeFileSync(sheet, `Name,Sequence\nolA,${dna(24, 11)}\nolB,${dna(30, 12)}\nfragX,${dna(400, 13)}\n`);
+    const dry = runCliJson<{ addedOligos: string[]; addedConstructs: string[] }>(["order", "import", sheet, "--vault", vault, "--dry-run", "--json"]);
+    expect(dry.addedOligos).toEqual(["olA", "olB"]);
+    expect(fs.existsSync(path.join(vault, "oligos.json"))).toBe(false);
+    const imp = runCliJson<{ addedOligos: string[]; addedConstructs: string[]; skippedExisting: unknown[] }>(["order", "import", sheet, "--vault", vault, "--json"]);
+    expect(imp.addedOligos).toEqual(["olA", "olB"]);
+    expect(imp.addedConstructs).toEqual(["fragX"]);
+    const oligos = JSON.parse(fs.readFileSync(path.join(vault, "oligos.json"), "utf8")) as Array<{ name: string }>;
+    expect(oligos.map((o) => o.name)).toEqual(["olA", "olB"]);
+    const second = runCliJson<{ addedOligos: string[]; addedConstructs: string[]; skippedExisting: unknown[] }>(["order", "import", sheet, "--vault", vault, "--json"]);
+    expect(second.addedOligos).toEqual([]);
+    expect(second.addedConstructs).toEqual([]);
+    expect(second.skippedExisting).toHaveLength(3);
+    // a paired primer sheet imports, counts as inventory and can be checked
+    const paired = path.join(dir, "paired.tsv");
+    fs.writeFileSync(paired, `new_name_rt\trt_primer_5to3\tnew_name_fwd\tfwd_primer_5to3\nPR_RT\t${dna(28, 31)}\tPR_F\t${dna(26, 32)}\n`);
+    const pairImp = runCliJson<{ addedOligos: string[] }>(["order", "import", paired, "--vault", vault, "--json"]);
+    expect(pairImp.addedOligos).toEqual(["PR_RT", "PR_F"]);
+    const pairChk = JSON.parse(runCliCmd(["order", "check-idt", paired, "--kind", "oligo", "--json"]).stdout) as { reports: Array<{ name: string; oligoClass: string }> };
+    expect(pairChk.reports.map((r) => r.name)).toEqual(["PR_RT", "PR_F"]);
+    expect(pairChk.reports[0].oligoClass).toBe("standard");
+    // names a spreadsheet would read as a formula are skipped with a warning, not imported
+    const evil = path.join(dir, "evil.csv");
+    fs.writeFileSync(evil, `Name,Sequence\n=cmd|calc,${dna(24, 61)}\n"=1+1",${dna(24, 62)}\nsafe_one,${dna(24, 63)}\n`);
+    const evilImp = runCliJson<{ addedOligos: string[]; warnings: string[] }>(["order", "import", evil, "--vault", vault, "--json"]);
+    expect(evilImp.addedOligos).toEqual(["safe_one"]);
+    expect(evilImp.warnings.filter((w) => /formula character/.test(w))).toHaveLength(2);
+    // imported oligos are now owned for a later plan
+    const withVault = runCliJson<{ reusedItems: Array<{ status: string; name: string }> }>([
+      "order", "plan", path.join(dir, "constructs.tsv"), "--out", path.join(dir, "o5"), "--vault", vault, "--json",
+    ]);
+    expect(withVault.reusedItems.some((r) => r.status === "HAVE_IT" && r.name === "A4")).toBe(true);
+  });
+
+  it("pstash order plan publishes each run as its own atomic directory (no stale sheets, no partial runs)", async () => {
+    const dna = (n: number, seed: number) => {
+      let x = seed;
+      let out = "";
+      for (let i = 0; i < n; i++) {
+        x = (x * 1103515245 + 12345) & 0x7fffffff;
+        out += "ACGT"[(x >> 16) & 3];
+      }
+      return out;
+    };
+    const { publishOrderRunDirectory } = await import("./commands/order");
+    const dir = path.join(tmpDir, "order-atomic");
+    const base = path.join(dir, "base");
+    fs.mkdirSync(base, { recursive: true });
+    fs.writeFileSync(path.join(base, "user-notes.txt"), "keep me");
+    const spec = path.join(dir, "spec.tsv");
+    fs.writeFileSync(
+      spec,
+      `construct_id\tstrategy\tbackbone\tinsert\tfwd_primer\trev_primer\nF1\tdirect_fragment\t\t${dna(400, 5)}\t\t\nP1\tpcr_amplicon\tpUC19\t\t${PUC19_CONSTRUCT.sequence.slice(1000, 1025)}\t${reverseComplement(PUC19_CONSTRUCT.sequence.slice(1500, 1525))}\n`,
+    );
+    const r1 = runCliJson<{ outDir: string; files: string[] }>(["order", "plan", spec, "--out", base, "--json"]);
+    // second run: everything from run 1 is now owned, so far fewer files are emitted
+    const r2 = runCliJson<{ outDir: string; files: string[] }>([
+      "order", "plan", spec, "--out", base, "--inventory", path.join(r1.outDir, "idt_oligos.csv"), "--inventory", path.join(r1.outDir, "twist_gene_fragments.csv"), "--json",
+    ]);
+    expect(r1.outDir).not.toBe(r2.outDir);
+    expect(r1.files).toContain("twist_gene_fragments.csv");
+    expect(r2.files).not.toContain("twist_gene_fragments.csv");
+    expect(r2.files).not.toContain("idt_oligos.csv");
+    expect(fs.readdirSync(r2.outDir).sort()).toEqual([...r2.files].sort());
+    expect(fs.existsSync(path.join(r1.outDir, "twist_gene_fragments.csv"))).toBe(true);
+    expect(fs.readFileSync(path.join(base, "user-notes.txt"), "utf8")).toBe("keep me");
+    expect(fs.readdirSync(base).filter((n) => n.startsWith(".pstash-order-stage-"))).toEqual([]);
+
+    // an interrupted run publishes nothing and touches nothing else
+    const before = fs.readdirSync(base).sort();
+    const r1Files = fs.readdirSync(r1.outDir).sort();
+    let calls = 0;
+    expect(() =>
+      publishOrderRunDirectory(base, { "a.csv": "1", "b.csv": "2", "c.csv": "3" }, {
+        onBeforeWriteFile: () => {
+          if (++calls === 2) throw new Error("simulated interruption");
+        },
+      }),
+    ).toThrow(/simulated interruption/);
+    expect(fs.readdirSync(base).sort()).toEqual(before);
+    expect(fs.readdirSync(r1.outDir).sort()).toEqual(r1Files);
+    expect(fs.readFileSync(path.join(base, "user-notes.txt"), "utf8")).toBe("keep me");
+
+    // unsafe names and symlinked or non-directory bases are refused
+    for (const bad of ["../x", "a/b", "", "a\\b", "x\0y"]) {
+      expect(() => publishOrderRunDirectory(base, { [bad]: "x" })).toThrow(/Unsafe output file name/);
+    }
+    const link = path.join(dir, "linked");
+    fs.symlinkSync(base, link);
+    expect(() => publishOrderRunDirectory(link, { "a.csv": "1" })).toThrow(/symlink/);
+    expect(() => publishOrderRunDirectory(path.join(base, "user-notes.txt"), { "a.csv": "1" })).toThrow(/not a directory/);
+    expect(runCliCmd(["order", "plan", spec, "--out", link, "--json"]).status).toBe(1);
+  });
 });

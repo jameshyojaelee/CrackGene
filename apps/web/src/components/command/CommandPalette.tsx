@@ -7,6 +7,7 @@ import {
   Copy,
   Dna,
   Download,
+  FileSpreadsheet,
   FileUp,
   FlaskConical,
   GitMerge,
@@ -153,6 +154,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const openWave1Tools = useWorkbenchStore((s) => s.openWave1Tools);
   const openWave2Studio = useWorkbenchStore((s) => s.openWave2Studio);
   const setCampaignBoardOpen = useWorkbenchStore((s) => s.setCampaignBoardOpen);
+  const setOrderPlannerOpen = useWorkbenchStore((s) => s.setOrderPlannerOpen);
   const setCollabModalOpen = useWorkbenchStore((s) => s.setCollabModalOpen);
   const addToast = useWorkbenchStore((s) => s.addToast);
 
@@ -648,6 +650,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         },
       },
       {
+        id: "action-order-planner",
+        group: "Actions",
+        title: "Order Planner (IDT / Twist)",
+        subtitle: "Offline oligo, fragment & experiment order sheets with freezer/vault dedup",
+        icon: <FileSpreadsheet className={`w-4 h-4 ${isDark ? "text-cyan-400" : "text-cyan-700"}`} />,
+        keywords: "order planner idt twist oligo gblock fragment synthesis export",
+        onSelect: () => {
+          setOrderPlannerOpen(true);
+          setOpen(false);
+        },
+      },
+      {
         id: "action-collab",
         group: "Actions",
         title: "Multiplayer Sync Room & Pinned Sequence Comments",
@@ -956,6 +970,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     setNewConstructOpen,
     setShortcutsOpen,
     setQuickStartOpen,
+    setCampaignBoardOpen,
+    setOrderPlannerOpen,
+    setCollabModalOpen,
     addToast,
     setOpen,
   ]);

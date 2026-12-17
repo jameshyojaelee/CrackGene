@@ -10,6 +10,7 @@ import {
   Database,
   Download,
   ExternalLink,
+  FileSpreadsheet,
   GitMerge,
   HelpCircle,
   Keyboard,
@@ -119,6 +120,7 @@ export const TitleBar: React.FC = () => {
   const openWave1Tools = useWorkbenchStore((s) => s.openWave1Tools);
   const openWave2Studio = useWorkbenchStore((s) => s.openWave2Studio);
   const setCampaignBoardOpen = useWorkbenchStore((s) => s.setCampaignBoardOpen);
+  const setOrderPlannerOpen = useWorkbenchStore((s) => s.setOrderPlannerOpen);
   const setCollabModalOpen = useWorkbenchStore((s) => s.setCollabModalOpen);
   const setQuickStartOpen = useWorkbenchStore((s) => s.setQuickStartOpen);
   const setShortcutsOpen = useWorkbenchStore((s) => s.setShortcutsOpen);
@@ -713,6 +715,7 @@ export const TitleBar: React.FC = () => {
                 { label: "3D AlphaFold · Antibody · Viral QC · RNA Fold", onClick: () => openWave2Studio("structure") },
                 { label: "Assay Studio (Plate · ΔΔCt · IC50 · OD600)", onClick: () => openWave2Studio("assays") },
                 { label: "Cloning Campaign Kanban Board", onClick: () => setCampaignBoardOpen(true) },
+                { label: "Order Planner (IDT / Twist)", onClick: () => setOrderPlannerOpen(true) },
                 { label: "Multiplayer Room & Pinned Comments", onClick: () => setCollabModalOpen(true) },
               ].map((item) => (
                 <button
@@ -750,6 +753,22 @@ export const TitleBar: React.FC = () => {
         >
           <Database className="w-3.5 h-3.5" />
           <span className="hidden xl:inline">LIMS</span>
+        </button>
+
+        {/* IDT / Twist order sheets and experiment planner */}
+        <button
+          type="button"
+          onClick={() => setOrderPlannerOpen(true)}
+          aria-label="Open IDT and Twist Order Planner"
+          title="Offline IDT & Twist order sheets, experiment planner and limit checks"
+          className={`cg-press hidden 2xl:flex h-7 px-2 rounded-md border text-[11px] font-medium items-center gap-1 transition-colors cursor-pointer ${
+            isDark
+              ? "bg-[#0B0D12] border-white/[0.09] text-cyan-300 hover:border-cyan-400/40 hover:bg-cyan-500/10"
+              : "bg-white border-slate-300 text-cyan-700 hover:bg-cyan-50"
+          }`}
+        >
+          <FileSpreadsheet className="w-3.5 h-3.5" />
+          <span>Orders</span>
         </button>
 
         {/* AI Copilot, Cloning Composer, Wet-Lab Triage & Notion/Google Hub */}

@@ -21,6 +21,7 @@ import { LeftSidebarRail } from "./components/vault";
 import { RightInspectorPanel } from "./components/panels";
 import { CloningWizardModal } from "./components/wizards";
 import { LimsWorkspaceModal } from "./components/lims";
+import { OrderPlannerModal } from "./components/orders";
 import { Wave1ToolsModal, Wave2BioStudioModal } from "./components/tools";
 import { CloningCampaignBoard, MultiplayerPresenceBar } from "./components/campaign";
 import {
@@ -171,6 +172,8 @@ export function App() {
   const closeWave2Studio = useWorkbenchStore((s) => s.closeWave2Studio);
   const campaignBoardOpen = useWorkbenchStore((s) => s.campaignBoardOpen);
   const setCampaignBoardOpen = useWorkbenchStore((s) => s.setCampaignBoardOpen);
+  const orderPlannerOpen = useWorkbenchStore((s) => s.orderPlannerOpen);
+  const setOrderPlannerOpen = useWorkbenchStore((s) => s.setOrderPlannerOpen);
   const collabModalOpen = useWorkbenchStore((s) => s.collabModalOpen);
   const setCollabModalOpen = useWorkbenchStore((s) => s.setCollabModalOpen);
   const setCommandPaletteOpen = useWorkbenchStore((s) => s.setCommandPaletteOpen);
@@ -558,6 +561,7 @@ export function App() {
         store.wave1ToolsOpen ||
         store.wave2StudioOpen ||
         store.campaignBoardOpen ||
+        store.orderPlannerOpen ||
         store.collabModalOpen;
 
       // Cmd+K / Ctrl+K -> Command Palette (only when no other modal is open)
@@ -1138,6 +1142,7 @@ export function App() {
                   onToggleTopology={toggleTopology}
                   onExportConstruct={exportConstruct}
                   onOpenMigrationWizard={() => setMigrationWizardOpen(true)}
+                  onOpenOrderPlanner={() => setOrderPlannerOpen(true)}
                   vaultFolderPath={vaultFolderPath}
                   diskSourcesByConstructId={diskSourcesByConstructId}
                   onOpenVaultFolder={
@@ -1387,6 +1392,23 @@ export function App() {
         <CloningCampaignBoard
           isOpen={campaignBoardOpen}
           onClose={() => setCampaignBoardOpen(false)}
+        />
+      )}
+      {orderPlannerOpen && (
+        <OrderPlannerModal
+          isOpen={orderPlannerOpen}
+          onClose={() => setOrderPlannerOpen(false)}
+          theme={theme}
+          constructs={constructs}
+          oligos={oligos}
+          defaultPolymerase={defaultPolymerase}
+          onAddOligo={addOligo}
+          onAddConstructs={(items) => addConstructsBatch(items)}
+          onSelectConstruct={(id) => {
+            selectConstruct(id);
+            setOrderPlannerOpen(false);
+          }}
+          onNotify={(toast) => addToast(toast)}
         />
       )}
       <MultiplayerPresenceBar
