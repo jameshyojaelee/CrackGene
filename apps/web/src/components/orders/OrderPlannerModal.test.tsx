@@ -3,10 +3,11 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { PET28A_EGFP_CONSTRUCT, PUC19_CONSTRUCT, parseExperimentTable, reverseComplement, type Primer } from "@pstash/bio-core";
+import { PET28A_EGFP_CONSTRUCT, PUC19_CONSTRUCT, parseExperimentTable, readZipEntries, reverseComplement, type Primer } from "@pstash/bio-core";
 import { OrderPlannerModal, PlanResultsView } from "./OrderPlannerModal";
 import {
   buildExport,
+  buildOrderBundleZip,
   constructFromRecord,
   oligoFromRecord,
   parseSequenceInput,
@@ -99,10 +100,25 @@ describe("order planner end to end (real plan, rendered results)", () => {
   it("shows grouped vendor sheets with copy and download controls", () => {
     const html = view("files");
     for (const f of ["idt_oligos.csv", "twist_gene_fragments.csv", "twist_limits_check.tsv", "pcr_reactions.tsv", "order_summary.md"]) expect(html).toContain(f);
-    expect(html).toContain("Download All");
+    expect(html).toContain("Download All (.zip)");
     expect(html).toContain("Copy");
     expect(html).toContain("Download");
     expect(html).not.toContain("expected_gel.svg"); // the gel is shown as an image on its own tab
+  });
+
+  it("bundles all plan output files into a single valid ZIP archive", () => {
+    const sample = runPlanner({ spec: sampleSpec(constructs), constructs, oligos: [], sheets: [], plateThreshold: 24, polymerase: "q5" });
+    const bytes = buildOrderBundleZip(sample.files);
+    const entries = readZipEntries(bytes);
+    const expectedPaths = Object.keys(sample.files).map((name) => `pstash_order_plan/${name}`).sort();
+    expect(entries.map((e) => e.path).sort()).toEqual(expectedPaths);
+    expect(entries.some((e) => e.path === "pstash_order_plan/expected_gel.svg")).toBe(true);
+    const dec = new TextDecoder();
+    for (const entry of entries) {
+      const rawName = entry.path.replace(/^pstash_order_plan\//, "");
+      expect(dec.decode(entry.data)).toBe(sample.files[rawName]);
+    }
+    expect(buildOrderBundleZip({})).toEqual(new Uint8Array(0));
   });
 
   it("shows reused stock, PCR thermodynamics and the cloning table", () => {

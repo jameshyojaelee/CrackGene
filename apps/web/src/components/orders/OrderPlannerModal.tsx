@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   type Construct,
   type ExperimentConstructSpec,
@@ -13,6 +13,7 @@ import {
 import { ClipboardList, Copy, Download, FileSpreadsheet, Plus, Trash2, X } from "lucide-react";
 import { useModalFocusTrap } from "../common";
 import { getLimsPalette, type LimsPalette } from "../lims/limsTheme";
+import { copyToClipboard } from "../panels/panelTheme";
 import {
   PLANNER_EXPORT_FORMATS,
   PLANNER_STRATEGIES,
@@ -22,6 +23,7 @@ import {
   buildExport,
   constructFromRecord,
   downloadBlob,
+  downloadOrderBundleZip,
   oligoFromRecord,
   parseSequenceInput,
   previewSheet,
@@ -59,33 +61,71 @@ const VENDOR_CHOICES: ReadonlyArray<{ id: VendorChoice; label: string }> = [
 
 const SHEET_ACCEPT = ".csv,.tsv,.txt,.fa,.fasta";
 
-function CopyButton({ text, p, label = "Copy" }: { text: string; p: LimsPalette; label?: string }) {
-  const [done, setDone] = useState(false);
+function CopyButton({
+  text,
+  p,
+  label = "Copy",
+  name,
+  onNotify,
+}: {
+  text: string;
+  p: LimsPalette;
+  label?: string;
+  name?: string;
+  onNotify?: OrderPlannerModalProps["onNotify"];
+}) {
+  const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const scheduleReset = (ms: number) => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setStatus("idle");
+    }, ms);
+  };
+
   return (
     <button
       type="button"
       onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => {
-          setDone(true);
-          window.setTimeout(() => setDone(false), 1200);
+        void copyToClipboard(text).then((ok) => {
+          if (ok) {
+            setStatus("copied");
+            scheduleReset(1200);
+          } else {
+            setStatus("failed");
+            scheduleReset(1800);
+            onNotify?.({
+              kind: "error",
+              title: "Could not copy to clipboard",
+              description: name ? `Use Download for ${name}` : "Clipboard access was denied.",
+            });
+          }
         });
       }}
       className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium cursor-pointer ${p.buttonSecondary}`}
     >
       <Copy className="h-3 w-3" />
-      {done ? "Copied" : label}
+      {status === "copied" ? "Copied" : status === "failed" ? "Copy failed" : label}
     </button>
   );
 }
 
-function FileCard({ name, content, p }: { name: string; content: string; p: LimsPalette }) {
+function FileCard({ name, content, p, onNotify }: { name: string; content: string; p: LimsPalette; onNotify?: OrderPlannerModalProps["onNotify"] }) {
   const mime = name.endsWith(".svg") ? "image/svg+xml" : name.endsWith(".csv") ? "text/csv;charset=utf-8" : name.endsWith(".tsv") ? "text/tab-separated-values;charset=utf-8" : "text/plain;charset=utf-8";
   return (
     <div className={`rounded-lg border ${p.border} ${p.surface}`}>
       <div className={`flex items-center justify-between gap-2 border-b px-3 py-1.5 ${p.borderSubtle}`}>
         <span className={`font-mono text-xs font-semibold ${p.textPrimary}`}>{name}</span>
         <div className="flex items-center gap-1.5">
-          <CopyButton text={content} p={p} />
+          <CopyButton text={content} p={p} name={name} onNotify={onNotify} />
           <button
             type="button"
             onClick={() => downloadBlob(name, content, mime)}
@@ -153,11 +193,21 @@ export const PlanResultsView: React.FC<PlanResultsViewProps> = ({ plan, resultTa
 
           {resultTab === "files" && (
             <div className="space-y-2">
-              <button type="button" onClick={() => fileEntries.forEach(([n, c]) => downloadBlob(n, c))} className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer ${p.buttonSecondary}`}>
+              <button
+                type="button"
+                disabled={fileEntries.length === 0}
+                onClick={() => {
+                  const ok = downloadOrderBundleZip(plan.files, "pstash_order_plan.zip");
+                  if (ok) {
+                    notify("success", "Downloaded pstash_order_plan.zip", `${fileEntries.length} file(s) bundled`);
+                  }
+                }}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50 ${p.buttonSecondary}`}
+              >
                 <Download className="h-3.5 w-3.5" />
-                Download All
+                Download All (.zip)
               </button>
-              {fileEntries.filter(([n]) => n !== "expected_gel.svg").map(([n, c]) => <FileCard key={n} name={n} content={c} p={p} />)}
+              {fileEntries.filter(([n]) => n !== "expected_gel.svg").map(([n, c]) => <FileCard key={n} name={n} content={c} p={p} onNotify={onNotify} />)}
             </div>
           )}
 
@@ -314,6 +364,13 @@ export const OrderPlannerModal: React.FC<OrderPlannerModalProps> = ({
     }
   }, [importText, importLabel, constructs, oligos]);
 
+  const exportableList = useMemo(
+    () =>
+      exportSource === "oligos"
+        ? oligos.map((o) => ({ id: o.id, name: o.name }))
+        : constructs.filter((c) => c.moleculeType !== "protein").map((c) => ({ id: c.id, name: c.name })),
+    [exportSource, oligos, constructs],
+  );
   const exportItems = useMemo(() => {
     if (exportSource === "oligos") return oligos.filter((o) => exportPick.has(o.id)).map((o) => ({ name: o.name, sequence: o.sequence }));
     return constructs.filter((c) => exportPick.has(c.id) && c.moleculeType !== "protein").map((c) => ({ name: c.name, sequence: c.sequence }));
@@ -706,18 +763,18 @@ export const OrderPlannerModal: React.FC<OrderPlannerModalProps> = ({
                 <label className={p.textMuted}>Pool name<input aria-label="Pool name" className={`${input} ml-1 w-24`} value={exportPool} onChange={(e) => setExportPool(e.target.value)} /></label>
               </div>
               <div className={`max-h-40 overflow-auto rounded-lg border p-2 ${p.border}`} role="group" aria-label="Items to export">
-                {(exportSource === "oligos" ? oligos.map((o) => ({ id: o.id, name: o.name })) : constructs.filter((c) => c.moleculeType !== "protein").map((c) => ({ id: c.id, name: c.name }))).map((it) => (
+                {exportableList.map((it) => (
                   <label key={it.id} className={`flex items-center gap-2 py-0.5 text-xs ${p.textSecondary}`}>
                     <input type="checkbox" checked={exportPick.has(it.id)} onChange={(e) => setExportPick((s) => { const n = new Set(s); if (e.target.checked) n.add(it.id); else n.delete(it.id); return n; })} />
                     {it.name}
                   </label>
                 ))}
-                {(exportSource === "oligos" ? oligos.length : constructs.length) === 0 && <span className={`text-xs ${p.textMuted}`}>Nothing open in the workspace.</span>}
+                {exportableList.length === 0 && <span className={`text-xs ${p.textMuted}`}>Nothing open in the workspace.</span>}
               </div>
               {exportResult.error ? (
                 <pre role="alert" className={`whitespace-pre-wrap rounded-md px-3 py-2 text-xs ${p.badgeDanger}`}>{exportResult.error}</pre>
               ) : (
-                <div className="space-y-2">{exportResult.files.map((f) => <FileCard key={f.name} name={f.name} content={f.content} p={p} />)}</div>
+                <div className="space-y-2">{exportResult.files.map((f) => <FileCard key={f.name} name={f.name} content={f.content} p={p} onNotify={onNotify} />)}</div>
               )}
             </div>
           )}

@@ -16,6 +16,7 @@ import {
   checkIdtLimits,
   checkTwistLimits,
   createBaseConstruct,
+  createZipArchive,
   exportIdtEblocksPlateCsv,
   exportIdtGblocksCsv,
   exportIdtOligoOrder,
@@ -31,6 +32,7 @@ import {
   simulateDigest,
   parseInventorySnapshot,
   planExperimentOrders,
+  sanitizeZipEntryPath,
   type PolymeraseId,
 } from "@pstash/bio-core";
 
@@ -332,8 +334,47 @@ export function parseSequenceInput(text: string): Array<{ name: string; sequence
     .map((l, i) => ({ name: `sequence_${i + 1}`, sequence: l }));
 }
 
-export function downloadBlob(filename: string, content: string, mime = "text/plain;charset=utf-8"): void {
-  const blob = new Blob([content], { type: mime });
+/**
+ * Bundle all generated text/SVG order-plan files into a single Stored (method 0) ZIP archive
+ * so browsers and desktop WKWebView do not throttle multi-file downloads.
+ */
+export function buildOrderBundleZip(
+  files: Record<string, string>,
+  rootFolder = "pstash_order_plan",
+): Uint8Array {
+  const safeRoot = sanitizeZipEntryPath(rootFolder).replace(/\/+$/, "");
+  const entries: Array<{ path: string; data: string }> = [];
+  for (const [name, content] of Object.entries(files)) {
+    const safeName = sanitizeZipEntryPath(name).replace(/^\/+/, "");
+    if (!safeName || safeName.endsWith("/")) continue;
+    entries.push({
+      path: safeRoot ? `${safeRoot}/${safeName}` : safeName,
+      data: content,
+    });
+  }
+  if (entries.length === 0) return new Uint8Array(0);
+  return createZipArchive(entries);
+}
+
+/** Package an order-plan file map into a `.zip` and trigger one browser/WebView download. */
+export function downloadOrderBundleZip(
+  files: Record<string, string>,
+  filename = "pstash_order_plan.zip",
+): boolean {
+  const bytes = buildOrderBundleZip(files, filename.replace(/\.zip$/i, ""));
+  if (bytes.length === 0) return false;
+  downloadBlob(filename, bytes, "application/zip");
+  return true;
+}
+
+export function downloadBlob(
+  filename: string,
+  content: string | Uint8Array,
+  mime = "text/plain;charset=utf-8",
+): void {
+  if (typeof document === "undefined" || typeof URL === "undefined") return;
+  const part: BlobPart = typeof content === "string" ? content : content.slice();
+  const blob = new Blob([part], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -341,5 +382,6 @@ export function downloadBlob(filename: string, content: string, mime = "text/pla
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  // Delay revocation slightly so Safari / macOS WKWebView never aborts the read before saving.
+  globalThis.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
