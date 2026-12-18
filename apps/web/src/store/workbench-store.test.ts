@@ -2,12 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createBaseConstruct,
   parseMultipleConstructs,
+  reverseComplement,
   serializeConstruct,
   serializeMultipleConstructs,
   type Construct,
   type MigrationBundle,
   type VerificationReport,
 } from "@pstash/bio-core";
+import {
+  clearSequenceClipboardSnapshot,
+  getSequenceClipboardSnapshot,
+} from "../lib/sequence-clipboard";
 import {
   PREFS_KEY,
   STORAGE_KEY,
@@ -947,5 +952,144 @@ describe("workbench-store reliability & data integrity", () => {
     store.selectRange(400, 900, false, true);
     expect(useWorkbenchStore.getState().activeConstructId).toBe(first.id);
     expect(useWorkbenchStore.getState().pendingScrollBp).toBe(400);
+  });
+
+  it("supports locked-by-default Direct Edit, feature-preserving copy/paste (+RevComp), CDS warnings, and local save", async () => {
+    clearSequenceClipboardSnapshot();
+    const store = useWorkbenchStore.getState();
+    expect(store.directEditMode).toBe(false);
+    expect(store.cursorBp).toBeNull();
+
+    // Protein construct refuses Direct Edit mode
+    const prot = createBaseConstruct({
+      id: "prot-de",
+      name: "ProtDirect",
+      sequence: "MVSKGEELFT",
+      topology: "linear",
+      moleculeType: "protein",
+    });
+    store.addConstruct(prot, true);
+    store.setDirectEditMode(true);
+    expect(useWorkbenchStore.getState().directEditMode).toBe(false);
+    expect(
+      useWorkbenchStore.getState().toasts.some((t) => /unavailable for protein/i.test(t.title)),
+    ).toBe(true);
+
+    // Circular dsDNA with promoter [0,6) + CDS [6,24) (ATG + 5 codons + TAA = 18 bp)
+    const dna: Construct = {
+      ...createBaseConstruct({
+        id: "dna-de",
+        name: "DnaDirect",
+        sequence: "TTGACAATGGTGAGCAAGCTGACCGAATAA", // 30 bp
+        topology: "circular",
+        moleculeType: "dsDNA",
+      }),
+      features: [
+        {
+          id: "f-p1",
+          name: "PromoterA",
+          type: "promoter",
+          segments: [{ start: 0, end: 6 }],
+          strand: 1,
+          color: "#F59E0B",
+        },
+        {
+          id: "f-cds1",
+          name: "MiniCDS",
+          type: "CDS",
+          segments: [{ start: 6, end: 24 }],
+          strand: 1,
+          color: "#6366F1",
+        },
+      ],
+    };
+    store.addConstruct(dna, true);
+
+    // Copy [0, 12) -> captures PromoterA [0,6) and partial MiniCDS [6,12)
+    store.setSelection({ start: 0, end: 12, wrapsOrigin: false });
+    await useWorkbenchStore.getState().copyActiveSelection({ revComp: false });
+    const snap = getSequenceClipboardSnapshot();
+    expect(snap).not.toBeNull();
+    expect(snap!.sequence).toBe(dna.sequence.slice(0, 12));
+    expect(snap!.features.map((f) => f.name)).toEqual(["PromoterA", "MiniCDS"]);
+
+    // Enable Direct Edit & paste forward at caret 24 -> preserves both features + undo restores
+    useWorkbenchStore.getState().setDirectEditMode(true);
+    expect(useWorkbenchStore.getState().directEditMode).toBe(true);
+    useWorkbenchStore.getState().setSelection(null);
+    useWorkbenchStore.getState().setCursorBp(24);
+    const pastedFwd = await useWorkbenchStore
+      .getState()
+      .pasteIntoActiveConstruct({ revComp: false, rawTextOverride: snap!.sequence });
+    expect(pastedFwd).toBe(true);
+
+    let afterPaste = useWorkbenchStore.getState().constructs.find((c) => c.id === "dna-de")!;
+    expect(afterPaste.sequence.length).toBe(42);
+    expect(useWorkbenchStore.getState().cursorBp).toBe(36);
+    expect(useWorkbenchStore.getState().selection).toBeNull();
+    expect(afterPaste.features).toHaveLength(4);
+    expect(afterPaste.features[2]).toMatchObject({
+      name: "PromoterA",
+      strand: 1,
+      segments: [{ start: 24, end: 30 }],
+    });
+    expect(afterPaste.features[3]).toMatchObject({
+      name: "MiniCDS",
+      strand: 1,
+      segments: [{ start: 30, end: 36 }],
+    });
+
+    useWorkbenchStore.getState().undo();
+    afterPaste = useWorkbenchStore.getState().constructs.find((c) => c.id === "dna-de")!;
+    expect(afterPaste.sequence.length).toBe(30);
+    expect(afterPaste.features).toHaveLength(2);
+
+    // Paste Reverse Complement at caret 24 -> sequence is RC and features flip orientation
+    useWorkbenchStore.getState().setCursorBp(24);
+    const pastedRc = await useWorkbenchStore
+      .getState()
+      .pasteIntoActiveConstruct({ revComp: true, rawTextOverride: snap!.sequence });
+    expect(pastedRc).toBe(true);
+    afterPaste = useWorkbenchStore.getState().constructs.find((c) => c.id === "dna-de")!;
+    expect(afterPaste.sequence.slice(24, 36)).toBe(reverseComplement(snap!.sequence));
+    expect(afterPaste.features.slice(2).map((f) => ({ name: f.name, strand: f.strand, segments: f.segments }))).toEqual([
+      { name: "PromoterA", strand: -1, segments: [{ start: 30, end: 36 }] },
+      { name: "MiniCDS", strand: -1, segments: [{ start: 24, end: 30 }] },
+    ]);
+
+    useWorkbenchStore.getState().undo();
+
+    // External clipboard sequence does not inherit stale pStash features
+    useWorkbenchStore.getState().setCursorBp(0);
+    await useWorkbenchStore
+      .getState()
+      .pasteIntoActiveConstruct({ revComp: false, rawTextOverride: "TTTTCCCCAAAA" });
+    afterPaste = useWorkbenchStore.getState().constructs.find((c) => c.id === "dna-de")!;
+    expect(afterPaste.sequence.length).toBe(42);
+    expect(afterPaste.features).toHaveLength(2);
+    useWorkbenchStore.getState().undo();
+
+    // Direct Edit frameshift inside MiniCDS emits non-blocking CDS impact warning
+    useWorkbenchStore.getState().editActiveSequence("insert", 9, 9, "A", {
+      silentToast: true,
+      warnOnCdsImpact: true,
+      preserveCaret: true,
+    });
+    expect(useWorkbenchStore.getState().cursorBp).toBe(10);
+    expect(
+      useWorkbenchStore.getState().toasts.some((t) => t.kind === "warning" && /CDS impact in MiniCDS/i.test(t.title)),
+    ).toBe(true);
+
+    // Save active construct in local workspace clears dirty flag and notifies user
+    const saved = await useWorkbenchStore.getState().saveActiveConstruct();
+    expect(saved).toBe(true);
+    expect(useWorkbenchStore.getState().dirtyConstructIds).toEqual([]);
+    expect(
+      useWorkbenchStore.getState().toasts.some((t) => /Saved DnaDirect in local workspace/i.test(t.title)),
+    ).toBe(true);
+
+    // Switching constructs resets caret
+    useWorkbenchStore.getState().selectConstruct("prot-de");
+    expect(useWorkbenchStore.getState().cursorBp).toBeNull();
   });
 });

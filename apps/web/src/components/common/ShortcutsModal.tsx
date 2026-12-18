@@ -29,7 +29,9 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
       title: "Navigation & Search",
       items: [
         { keys: formatShortcut("K", { mod: true }), desc: "Open Command Palette (jump, actions, NCBI/Addgene)" },
-        { keys: formatShortcut("F", { mod: true }), desc: "Find in active construct (DNA, RevComp, Protein, Feature)" },
+        { keys: formatShortcut("F", { mod: true }), desc: "Find in construct (DNA, 0–3 mismatches, bp goto, Feature)" },
+        { keys: formatShortcut("N", { mod: true }), desc: "Create new construct" },
+        { keys: formatShortcut("S", { mod: true }), desc: "Save active construct to vault / workspace" },
         { keys: formatShortcut("`", { ctrl: true }), desc: "Toggle Bio Console REPL & Shell PTY" },
         { keys: `?  or  ${formatShortcut("/", { mod: true })}`, desc: "Show Keyboard Shortcuts & Gestures" },
         { keys: "Esc", desc: "Close active modal / popover or clear selection" },
@@ -54,9 +56,17 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
     {
       title: "Editing & Selection",
       items: [
+        { keys: formatShortcut("A", { mod: true }), desc: "Select entire active construct" },
+        { keys: formatShortcut("C", { mod: true }), desc: "Copy selection (preserves overlapping features)" },
+        { keys: formatShortcut("C", { alt: true, shift: true }), desc: "Copy Reverse Complement (with features)" },
+        { keys: "Shift+Click  /  Shift+←/→", desc: "Extend or nudge selection 1 bp (live Tm)" },
+        { keys: formatShortcut("E", { mod: true }), desc: "Toggle Direct Edit mode (Locked ↔ Editing)" },
+        {
+          keys: `${formatShortcut("X", { mod: true })} / ${formatShortcut("V", { mod: true })} / ${formatShortcut("V", { mod: true, shift: true })}`,
+          desc: "Cut / Paste / Paste RevComp (in Direct Edit)",
+        },
         { keys: formatShortcut("Z", { mod: true }), desc: "Undo construct edit" },
         { keys: `${formatShortcut("Z", { mod: true, shift: true })}  /  Ctrl+Y`, desc: "Redo construct edit" },
-        { keys: formatShortcut("C", { alt: true, shift: true }), desc: "Copy Reverse Complement of selection" },
         { keys: "Double-click Tab", desc: "Rename construct inline" },
         { keys: "Right-click", desc: "Context menu on Map, Sequence, Tabs & Vault cards" },
       ],

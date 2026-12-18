@@ -8,6 +8,7 @@ import {
   Copy,
   Crosshair,
   FlaskConical,
+  Lock,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -16,6 +17,7 @@ import {
   Scissors,
   Sparkles,
   Terminal,
+  Unlock,
   X,
 } from "lucide-react";
 import {
@@ -30,6 +32,10 @@ import {
   translateDna,
 } from "@pstash/bio-core";
 import { useWorkbenchStore } from "../../store/workbench-store";
+import {
+  getSequenceClipboardSnapshot,
+  matchesClipboardSequence,
+} from "../../lib/sequence-clipboard";
 import { formatShortcut } from "../common";
 
 export interface SelectionHudProps {
@@ -60,10 +66,13 @@ export const SelectionHud: React.FC<SelectionHudProps> = ({ construct }) => {
   const theme = useWorkbenchStore((s) => s.theme);
   const defaultPolymerase = useWorkbenchStore((s) => s.defaultPolymerase);
   const viewMode = useWorkbenchStore((s) => s.viewMode);
+  const directEditMode = useWorkbenchStore((s) => s.directEditMode);
+  const cursorBp = useWorkbenchStore((s) => s.cursorBp);
   const wsBridgeStatus = useWorkbenchStore((s) => s.wsBridgeStatus);
   const terminalOpen = useWorkbenchStore((s) => s.terminalOpen);
 
   const setSelection = useWorkbenchStore((s) => s.setSelection);
+  const setDirectEditMode = useWorkbenchStore((s) => s.setDirectEditMode);
   const setViewMode = useWorkbenchStore((s) => s.setViewMode);
   const requestScrollToBp = useWorkbenchStore((s) => s.requestScrollToBp);
   const updateConstruct = useWorkbenchStore((s) => s.updateConstruct);
@@ -74,6 +83,7 @@ export const SelectionHud: React.FC<SelectionHudProps> = ({ construct }) => {
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen);
   const setInlineAiOpen = useWorkbenchStore((s) => s.setInlineAiOpen);
   const copyToClipboard = useWorkbenchStore((s) => s.copyToClipboard);
+  const copyActiveSelection = useWorkbenchStore((s) => s.copyActiveSelection);
   const addToast = useWorkbenchStore((s) => s.addToast);
   const rotateActiveOrigin = useWorkbenchStore((s) => s.rotateActiveOrigin);
   const editActiveSequence = useWorkbenchStore((s) => s.editActiveSequence);
@@ -243,6 +253,15 @@ export const SelectionHud: React.FC<SelectionHudProps> = ({ construct }) => {
     }
   }, [editingBases, construct, selection, editMode, cleanedEdit.sequence]);
 
+  const matchedClipboardFeatures = useMemo(() => {
+    if (!editingBases || editMode === "delete" || !construct) return [];
+    const snap = getSequenceClipboardSnapshot();
+    if (!snap || snap.features.length === 0) return [];
+    return matchesClipboardSequence(snap, editSeqInput, construct.moleculeType)
+      ? snap.features
+      : [];
+  }, [editingBases, editMode, editSeqInput, construct]);
+
   const openEditBases = () => {
     if (!metrics || !selectionTargetKey || metrics.isProtein) return;
     setAddingFeature(false);
@@ -284,7 +303,11 @@ export const SelectionHud: React.FC<SelectionHudProps> = ({ construct }) => {
     }
     if (editMode !== "delete" && cleanedEdit.sequence.length === 0) return;
     try {
-      editActiveSequence(editMode, selection.start, selection.end, editSeqInput);
+      editActiveSequence(editMode, selection.start, selection.end, editSeqInput, {
+        ...(matchedClipboardFeatures.length > 0
+          ? { carriedFeatures: matchedClipboardFeatures }
+          : {}),
+      });
       setEditingBases(false);
       setEditTargetKey(null);
       setEditSeqInput("");
@@ -486,6 +509,12 @@ export const SelectionHud: React.FC<SelectionHudProps> = ({ construct }) => {
                     Cleaned {cleanedEdit.strippedCount} non-DNA char(s)
                     {cleanedEdit.hadFastaHeader ? " (FASTA header stripped)" : ""}
                     {cleanedEdit.convertedRnaU ? " · U→T" : ""}
+                  </div>
+                )}
+                {matchedClipboardFeatures.length > 0 && (
+                  <div className={`text-[11px] ${isDark ? "text-emerald-300" : "text-emerald-700"}`}>
+                    +{matchedClipboardFeatures.length} copied feature
+                    {matchedClipboardFeatures.length === 1 ? "" : "s"} will be preserved
                   </div>
                 )}
               </div>
@@ -791,12 +820,8 @@ export const SelectionHud: React.FC<SelectionHudProps> = ({ construct }) => {
         <div className="flex items-center gap-1 flex-wrap">
           <button
             type="button"
-            onClick={() =>
-              void copyToClipboard(
-                metrics.selectedSeq,
-                `${metrics.bpLen} ${metrics.unit}`,
-              )
-            }
+            onClick={() => void copyActiveSelection({ revComp: false })}
+            title={`Copy Selection (${formatShortcut("C", { mod: true })})`}
             className={`min-h-6 py-0.5 px-2 rounded-md text-[11px] font-medium flex items-center gap-1 shrink-0 transition-colors cursor-pointer ${
               isDark
                 ? "bg-white/[0.07] hover:bg-white/[0.13] text-slate-200"
@@ -810,12 +835,7 @@ export const SelectionHud: React.FC<SelectionHudProps> = ({ construct }) => {
           {!metrics.isProtein && (
             <button
               type="button"
-              onClick={() =>
-                void copyToClipboard(
-                  reverseComplement(metrics.selectedSeq, metrics.isRna),
-                  `${metrics.bpLen} ${metrics.unit} RevComp`,
-                )
-              }
+              onClick={() => void copyActiveSelection({ revComp: true })}
               title={`Copy Reverse Complement (${formatShortcut("C", { alt: true, shift: true })})`}
               className={`min-h-6 py-0.5 px-2 rounded-md text-[11px] font-medium flex items-center gap-1 shrink-0 transition-colors cursor-pointer ${
                 isDark
@@ -1101,6 +1121,23 @@ export const SelectionHud: React.FC<SelectionHudProps> = ({ construct }) => {
       </div>
 
       <div className="flex items-center gap-3 shrink-0 cg-mono-num">
+        {directEditMode && construct && construct.moleculeType !== "protein" && (
+          <button
+            type="button"
+            onClick={() => setDirectEditMode(false)}
+            title="Direct Edit ON — click to lock sequence (Cmd+E / Ctrl+E)"
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-sans text-[11px] font-medium border cursor-pointer transition-colors ${
+              isDark
+                ? "bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25"
+                : "bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100"
+            }`}
+          >
+            <Unlock className="w-3 h-3" />
+            <span>Direct Edit · Caret bp {((cursorBp ?? 0) + 1).toLocaleString()}</span>
+            <Lock className="w-2.5 h-2.5 opacity-75" />
+          </button>
+        )}
+
         {hoverBp !== null && (
           <span className={isDark ? "text-cyan-400" : "text-cyan-700 font-medium"}>
             bp {(hoverBp + 1).toLocaleString()}

@@ -22,6 +22,7 @@ import React, {
   useImperativeHandle,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import type {
   AlignmentRecord,
@@ -115,6 +116,17 @@ export interface SequenceCanvasContextHit {
   primer?: Primer;
 }
 
+export interface SequenceSearchHighlight {
+  start: number;
+  end: number;
+  wrapsOrigin?: boolean;
+}
+
+export type DirectEditKeyAction =
+  | { kind: "type"; base: string }
+  | { kind: "backspace" }
+  | { kind: "delete" };
+
 export interface SequenceCanvasProps {
   construct: Construct;
   cutSites?: CutSite[];
@@ -122,6 +134,10 @@ export interface SequenceCanvasProps {
   alignedReads?: AlignmentResult[];
   selection?: SequenceSelection | null;
   selectedFeatureId?: string | null;
+  searchHighlights?: SequenceSearchHighlight[];
+  activeSearchIndex?: number;
+  directEditMode?: boolean;
+  cursorBp?: number | null;
   theme?: CanvasThemeMode;
   fontPreset?: FontPreset;
   colorBlindSafe?: boolean;
@@ -129,6 +145,8 @@ export interface SequenceCanvasProps {
   basesPerRow?: number;
   className?: string;
   onSelectionChange?: (selection: SequenceSelection | null) => void;
+  onCursorChange?: (bp: number | null) => void;
+  onDirectEditKey?: (action: DirectEditKeyAction) => void;
   onFeatureClick?: (feature: Feature) => void;
   onCutSiteClick?: (site: CutSite) => void;
   onPrimerClick?: (primer: Primer) => void;
@@ -460,6 +478,10 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
       alignedReads = [],
       selection = null,
       selectedFeatureId = null,
+      searchHighlights,
+      activeSearchIndex = 0,
+      directEditMode = false,
+      cursorBp = null,
       theme: themeMode = "dark",
       fontPreset,
       colorBlindSafe = false,
@@ -467,6 +489,8 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
       basesPerRow: basesPerRowProp,
       className = "",
       onSelectionChange,
+      onCursorChange,
+      onDirectEditKey,
       onFeatureClick,
       onCutSiteClick,
       onPrimerClick,
@@ -505,6 +529,12 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
     const scrollbarHoveredRef = useRef<boolean>(false);
     const lastHoverBpRef = useRef<number | null>(null);
     const activeSelectionRef = useRef<SequenceSelection | null>(selection);
+    const selectionAnchorRef = useRef<number | null>(null);
+    const selectionFocusRef = useRef<number | null>(null);
+    const canvasFocusedRef = useRef(false);
+    const caretBlinkVisibleRef = useRef(true);
+    const [caretFocused, setCaretFocused] = useState(false);
+    const prevDirectEditRef = useRef(directEditMode);
     const pendingSelectionRef = useRef<{ hasPending: boolean; sel: SequenceSelection | null }>({
       hasPending: false,
       sel: null,
@@ -545,7 +575,15 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
 
     useEffect(() => {
       if (dragRef.current.mode !== "select") {
+        const prev = activeSelectionRef.current;
         activeSelectionRef.current = selection;
+        if (!selection) {
+          selectionAnchorRef.current = null;
+          selectionFocusRef.current = null;
+        } else if (!prev || prev.start !== selection.start || prev.end !== selection.end) {
+          selectionAnchorRef.current = selection.start;
+          selectionFocusRef.current = selection.end;
+        }
       }
     }, [selection]);
 
@@ -866,7 +904,13 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
       activeAlignments,
       variantByPos,
       selectedFeatureId,
+      searchHighlights,
+      activeSearchIndex,
+      directEditMode,
+      cursorBp,
       onSelectionChange,
+      onCursorChange,
+      onDirectEditKey,
       onFeatureClick,
       onCutSiteClick,
       onPrimerClick,
@@ -888,7 +932,13 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
       activeAlignments,
       variantByPos,
       selectedFeatureId,
+      searchHighlights,
+      activeSearchIndex,
+      directEditMode,
+      cursorBp,
       onSelectionChange,
+      onCursorChange,
+      onDirectEditKey,
       onFeatureClick,
       onCutSiteClick,
       onPrimerClick,
@@ -935,6 +985,62 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
           m.groupGapPx
         );
         return rowColToBp(row, col, basesPerRow, propsRef.current.seqLength);
+      },
+      [getBasesPerRow]
+    );
+
+    const pointToCaretBp = useCallback(
+      (x: number, y: number): number => {
+        const len = propsRef.current.seqLength;
+        if (len <= 0) return 0;
+        const { width } = sizeRef.current;
+        const m = propsRef.current.rowMetrics;
+        const basesPerRow = getBasesPerRow(width);
+        const row = Math.max(0, Math.floor((y + scrollRef.current.scrollTop) / m.rowHeight));
+        const rowStart = row * basesPerRow;
+        if (rowStart >= len) return len;
+        const rowLen = Math.min(basesPerRow, len - rowStart);
+        const lastRightX =
+          colToPixelX(rowLen - 1, m.gutterWidth, m.charWidth, m.groupSize, m.groupGapPx) +
+          m.charWidth;
+        if (x >= lastRightX - m.charWidth * 0.5) {
+          return rowStart + rowLen;
+        }
+        const col = pixelXToCol(
+          x,
+          m.gutterWidth,
+          m.charWidth,
+          basesPerRow,
+          m.groupSize,
+          m.groupGapPx
+        );
+        const baseX = colToPixelX(col, m.gutterWidth, m.charWidth, m.groupSize, m.groupGapPx);
+        const offset = x >= baseX + m.charWidth * 0.5 ? col + 1 : col;
+        return Math.max(0, Math.min(len, rowStart + Math.min(rowLen, offset)));
+      },
+      [getBasesPerRow]
+    );
+
+    const ensureBpVisible = useCallback(
+      (bp: number) => {
+        const { width, height } = sizeRef.current;
+        const m = propsRef.current.rowMetrics;
+        const basesPerRow = getBasesPerRow(width);
+        const len = propsRef.current.seqLength;
+        const targetBp = len <= 0 ? 0 : Math.max(0, Math.min(len - 1, bp));
+        const { row } = bpToRowCol(targetBp, basesPerRow);
+        const totalRows = len <= 0 ? 0 : Math.ceil(len / basesPerRow);
+        const maxScroll = Math.max(0, totalRows * m.rowHeight - height);
+        const sc = scrollRef.current;
+        const rowTop = row * m.rowHeight;
+        const rowBottom = rowTop + m.rowHeight;
+        if (rowTop < sc.targetScrollTop) {
+          sc.glideActive = false;
+          sc.targetScrollTop = Math.max(0, rowTop);
+        } else if (rowBottom > sc.targetScrollTop + height) {
+          sc.glideActive = false;
+          sc.targetScrollTop = Math.min(maxScroll, rowBottom - height);
+        }
       },
       [getBasesPerRow]
     );
@@ -1081,7 +1187,20 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
           ctx.fillStyle = t.textMuted;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText("No sequence data loaded", width / 2, height / 2);
+          ctx.fillText(
+            p.directEditMode ? "Type A, C, G, or T to start editing…" : "No sequence data loaded",
+            width / 2,
+            height / 2
+          );
+          if (p.directEditMode && p.cursorBp !== null && caretBlinkVisibleRef.current) {
+            ctx.fillStyle = t.selectionStroke;
+            ctx.fillRect(
+              m.gutterWidth,
+              m.topStrandY - 2,
+              2,
+              p.tracks.complement ? 38 : 20
+            );
+          }
           return;
         }
 
@@ -1111,6 +1230,26 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
         // Hoist normalizeCircularRange OUTSIDE row loop -> O(1) intersection per row!
         const sel = activeSelectionRef.current;
         const isCircular = p.construct.topology === "circular";
+        const searchIntervals: Array<{ start: number; end: number; active: boolean }> = [];
+        if (p.searchHighlights && p.searchHighlights.length > 0) {
+          p.searchHighlights.forEach((hit, idx) => {
+            const norm = normalizeCircularRange(
+              hit.start,
+              hit.end,
+              p.seqLength,
+              isCircular,
+              hit.wrapsOrigin
+            );
+            if (norm.length <= 0) return;
+            const active = idx === p.activeSearchIndex;
+            if (norm.wrapsOrigin) {
+              searchIntervals.push({ start: norm.start, end: p.seqLength, active });
+              searchIntervals.push({ start: 0, end: norm.end, active });
+            } else {
+              searchIntervals.push({ start: norm.start, end: norm.end, active });
+            }
+          });
+        }
         const selIntervals: Array<[number, number]> = [];
         if (sel) {
           const norm = normalizeCircularRange(
@@ -1206,6 +1345,30 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
           }
           ctx.stroke();
 
+          // 1b. Search match highlights across bases in this row
+          if (searchIntervals.length > 0) {
+            const bandTop = rowTop + m.topStrandY - 1;
+            const bandH = p.tracks.complement ? 36 : 19;
+            for (const sh of searchIntervals) {
+              const os = Math.max(rowStartBp, sh.start);
+              const oe = Math.min(rowEndBp, sh.end);
+              if (oe <= os) continue;
+              const x1 = bpToRowX(os - rowStartBp);
+              const x2 = bpToRowX(oe - rowStartBp - 1) + m.charWidth;
+              ctx.fillStyle =
+                t.mode === "dark"
+                  ? sh.active
+                    ? "rgba(245, 158, 11, 0.34)"
+                    : "rgba(245, 158, 11, 0.22)"
+                  : sh.active
+                    ? "rgba(245, 158, 11, 0.38)"
+                    : "rgba(245, 158, 11, 0.26)";
+              ctx.fillRect(x1, bandTop, x2 - x1, bandH);
+              ctx.fillStyle = "#F59E0B";
+              ctx.fillRect(x1, bandTop + bandH - 1.5, x2 - x1, 1.5);
+            }
+          }
+
           // 2. Selection highlight across bases in this row (O(1) interval intersection!)
           if (selIntervals.length > 0) {
             const bandTop = rowTop + m.topStrandY - 1;
@@ -1234,6 +1397,26 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
               m.charWidth,
               p.tracks.complement ? 36 : 19
             );
+          }
+
+          // 3b. Direct Edit blinking vertical insertion caret
+          if (p.directEditMode && p.cursorBp !== null && !sel && caretBlinkVisibleRef.current) {
+            const caretBp = Math.max(0, Math.min(p.seqLength, p.cursorBp));
+            let caretX: number | null = null;
+            if (caretBp < p.seqLength && caretBp >= rowStartBp && caretBp < rowEndBp) {
+              caretX = bpToRowX(caretBp - rowStartBp) - 1;
+            } else if (caretBp === p.seqLength && row === totalRows - 1 && rowLen > 0) {
+              caretX = bpToRowX(rowLen - 1) + m.charWidth - 0.5;
+            }
+            if (caretX !== null) {
+              ctx.fillStyle = t.selectionStroke;
+              ctx.fillRect(
+                caretX,
+                rowTop + m.topStrandY - 2,
+                2,
+                p.tracks.complement ? 38 : 20
+              );
+            }
           }
 
           // 4. Top Strand (5' -> 3') & Bottom Strand (3' -> 5') in crisp 13px monospace
@@ -2102,6 +2285,10 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
       alignedReads,
       selection,
       selectedFeatureId,
+      searchHighlights,
+      activeSearchIndex,
+      directEditMode,
+      cursorBp,
       themeMode,
       activeFontPreset,
       colorBlindSafe,
@@ -2111,6 +2298,34 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
       syncAnchoredScroll,
       scheduleRender,
     ]);
+
+    // Auto-focus SequenceCanvas and show caret immediately when Direct Edit turns on
+    useEffect(() => {
+      const wasDirect = prevDirectEditRef.current;
+      prevDirectEditRef.current = directEditMode;
+      if (!wasDirect && directEditMode) {
+        caretBlinkVisibleRef.current = true;
+        canvasRef.current?.focus({ preventScroll: true });
+        scheduleRender();
+      }
+    }, [directEditMode, scheduleRender]);
+
+    // Reset blink phase when caret moves & run 530ms blink timer only while active + focused
+    useEffect(() => {
+      caretBlinkVisibleRef.current = true;
+      scheduleRender();
+      if (!directEditMode || cursorBp === null || !caretFocused || prefersReducedMotion()) {
+        return;
+      }
+      const id = window.setInterval(() => {
+        caretBlinkVisibleRef.current = !caretBlinkVisibleRef.current;
+        scheduleRenderRef.current();
+      }, 530);
+      return () => {
+        window.clearInterval(id);
+        caretBlinkVisibleRef.current = true;
+      };
+    }, [directEditMode, cursorBp, caretFocused, scheduleRender]);
 
     useEffect(() => {
       const container = containerRef.current;
@@ -2294,12 +2509,48 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
           return;
         }
 
+        canvas.focus({ preventScroll: true });
+
         // Ignore selection start inside left coordinate gutter
         if (x < propsRef.current.rowMetrics.gutterWidth - 4) {
           return;
         }
 
         const bp = pointToBp(x, y);
+        const seqLenVal = propsRef.current.seqLength;
+        if (e.shiftKey && seqLenVal > 0) {
+          const anchor =
+            selectionAnchorRef.current ??
+            activeSelectionRef.current?.start ??
+            propsRef.current.cursorBp ??
+            bp;
+          selectionAnchorRef.current = anchor;
+          const s = Math.min(anchor, bp);
+          const en = Math.min(seqLenVal, Math.max(anchor, bp) + 1);
+          const nextSel: SequenceSelection = {
+            start: s,
+            end: en,
+            wrapsOrigin: false,
+          };
+          selectionAnchorRef.current = bp >= anchor ? s : en;
+          selectionFocusRef.current = bp >= anchor ? en : s;
+          activeSelectionRef.current = nextSel;
+          emitThrottledSelection(nextSel, true);
+          dragRef.current = {
+            mode: "select",
+            anchorBp: anchor,
+            scrollbarStartY: y,
+            scrollbarStartTop: scrollRef.current.scrollTop,
+            lastPointerX: x,
+            lastPointerY: y,
+            moved: true,
+          };
+          scheduleRender();
+          return;
+        }
+
+        selectionAnchorRef.current = bp;
+        selectionFocusRef.current = bp;
         dragRef.current = {
           mode: "select",
           anchorBp: bp,
@@ -2310,7 +2561,7 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
           moved: false,
         };
       },
-      [pointToBp, scheduleRender]
+      [emitThrottledSelection, pointToBp, scheduleRender]
     );
 
     const handlePointerMove = useCallback(
@@ -2350,6 +2601,8 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
               end: Math.min(propsRef.current.seqLength, en),
               wrapsOrigin: false,
             };
+            selectionAnchorRef.current = bp >= drag.anchorBp ? nextSel.start : nextSel.end;
+            selectionFocusRef.current = bp >= drag.anchorBp ? nextSel.end : nextSel.start;
             activeSelectionRef.current = nextSel;
             emitThrottledSelection(nextSel, false);
             scheduleRender();
@@ -2465,10 +2718,20 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
             }
           } else if (pr) {
             propsRef.current.onPrimerClick?.(pr.data);
-          } else if (activeSelectionRef.current) {
-            activeSelectionRef.current = null;
-            emitThrottledSelection(null, true);
+          } else {
+            if (activeSelectionRef.current) {
+              activeSelectionRef.current = null;
+              emitThrottledSelection(null, true);
+            }
+            if (propsRef.current.directEditMode) {
+              const caretBp = pointToCaretBp(x, y);
+              selectionAnchorRef.current = caretBp;
+              selectionFocusRef.current = caretBp;
+              caretBlinkVisibleRef.current = true;
+              propsRef.current.onCursorChange?.(caretBp);
+            }
           }
+          canvas.focus({ preventScroll: true });
         }
 
         drag.mode = "none";
@@ -2478,7 +2741,7 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
         }
         scheduleRender();
       },
-      [emitThrottledSelection, scheduleRender]
+      [emitThrottledSelection, pointToCaretBp, scheduleRender]
     );
 
     // Shared drag cancellation recovery across pointercancel, lostpointercapture, and blur (H4)
@@ -2564,9 +2827,161 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
         const { width, height } = sizeRef.current;
         const m = propsRef.current.rowMetrics;
         const basesPerRow = getBasesPerRow(width);
-        const totalRows = Math.ceil(propsRef.current.seqLength / basesPerRow);
+        const len = propsRef.current.seqLength;
+        const totalRows = Math.ceil(len / basesPerRow);
         const maxScroll = Math.max(0, totalRows * m.rowHeight - height);
         const sc = scrollRef.current;
+        const isDirect = Boolean(propsRef.current.directEditMode);
+        const isRna = propsRef.current.construct.moleculeType === "RNA";
+        const isProtein = propsRef.current.construct.moleculeType === "protein";
+
+        // Shift+Arrow nudging (1 bp / 1 row) works in both Locked and Direct Edit modes
+        if (
+          e.shiftKey &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.altKey &&
+          (e.key === "ArrowLeft" ||
+            e.key === "ArrowRight" ||
+            e.key === "ArrowUp" ||
+            e.key === "ArrowDown")
+        ) {
+          e.preventDefault();
+          if (len <= 0) return;
+          const step =
+            e.key === "ArrowLeft"
+              ? -1
+              : e.key === "ArrowRight"
+                ? 1
+                : e.key === "ArrowUp"
+                  ? -basesPerRow
+                  : basesPerRow;
+          const sel = activeSelectionRef.current;
+          if (
+            sel?.wrapsOrigin &&
+            propsRef.current.construct.topology === "circular" &&
+            (step === -1 || step === 1)
+          ) {
+            const nextEnd = ((sel.end + step) % len + len) % len;
+            const nextSel: SequenceSelection = {
+              start: sel.start,
+              end: nextEnd,
+              wrapsOrigin: nextEnd <= sel.start,
+            };
+            activeSelectionRef.current = nextSel;
+            emitThrottledSelection(nextSel, true);
+            ensureBpVisible(nextEnd > 0 ? nextEnd - 1 : 0);
+            scheduleRender();
+            return;
+          }
+
+          const anchor =
+            selectionAnchorRef.current ??
+            sel?.start ??
+            propsRef.current.cursorBp ??
+            0;
+          const curFocus = selectionFocusRef.current ?? sel?.end ?? anchor;
+          let nextFocus = Math.max(0, Math.min(len, curFocus + step));
+          if (nextFocus === anchor) {
+            if (isDirect) {
+              selectionAnchorRef.current = anchor;
+              selectionFocusRef.current = anchor;
+              activeSelectionRef.current = null;
+              emitThrottledSelection(null, true);
+              caretBlinkVisibleRef.current = true;
+              propsRef.current.onCursorChange?.(anchor);
+              ensureBpVisible(anchor);
+              scheduleRender();
+              return;
+            }
+            nextFocus =
+              step < 0 ? Math.max(0, anchor - 1) : Math.min(len, anchor + 1);
+            if (nextFocus === anchor) {
+              const s = Math.min(anchor, Math.max(0, len - 1));
+              nextFocus = Math.min(len, s + 1);
+            }
+          }
+          selectionAnchorRef.current = anchor;
+          selectionFocusRef.current = nextFocus;
+          const s = Math.min(anchor, nextFocus);
+          const en = Math.max(anchor, nextFocus);
+          if (en > s) {
+            const nextSel: SequenceSelection = {
+              start: s,
+              end: en,
+              wrapsOrigin: false,
+            };
+            activeSelectionRef.current = nextSel;
+            emitThrottledSelection(nextSel, true);
+            ensureBpVisible(nextFocus > anchor ? Math.max(0, nextFocus - 1) : nextFocus);
+            scheduleRender();
+          }
+          return;
+        }
+
+        // Direct Edit mode: caret navigation, base typing, Backspace & Delete
+        if (isDirect && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          if (
+            e.key === "ArrowLeft" ||
+            e.key === "ArrowRight" ||
+            e.key === "ArrowUp" ||
+            e.key === "ArrowDown"
+          ) {
+            e.preventDefault();
+            const sel = activeSelectionRef.current;
+            let nextCaret: number;
+            if (sel) {
+              nextCaret =
+                e.key === "ArrowLeft" || e.key === "ArrowUp" ? sel.start : sel.end;
+              activeSelectionRef.current = null;
+              emitThrottledSelection(null, true);
+            } else {
+              const cur = propsRef.current.cursorBp ?? 0;
+              const d =
+                e.key === "ArrowLeft"
+                  ? -1
+                  : e.key === "ArrowRight"
+                    ? 1
+                    : e.key === "ArrowUp"
+                      ? -basesPerRow
+                      : basesPerRow;
+              nextCaret = Math.max(0, Math.min(len, cur + d));
+            }
+            caretBlinkVisibleRef.current = true;
+            selectionAnchorRef.current = nextCaret;
+            selectionFocusRef.current = nextCaret;
+            propsRef.current.onCursorChange?.(nextCaret);
+            ensureBpVisible(nextCaret);
+            scheduleRender();
+            return;
+          }
+          if (e.key === "Backspace") {
+            e.preventDefault();
+            caretBlinkVisibleRef.current = true;
+            propsRef.current.onDirectEditKey?.({ kind: "backspace" });
+            return;
+          }
+          if (e.key === "Delete") {
+            e.preventDefault();
+            caretBlinkVisibleRef.current = true;
+            propsRef.current.onDirectEditKey?.({ kind: "delete" });
+            return;
+          }
+          if (!isProtein && e.key.length === 1) {
+            const upper = e.key.toUpperCase();
+            const valid = isRna ? /^[ACGTU]$/.test(upper) : /^[ACGT]$/.test(upper);
+            if (valid) {
+              e.preventDefault();
+              caretBlinkVisibleRef.current = true;
+              propsRef.current.onDirectEditKey?.({
+                kind: "type",
+                base: isRna && upper === "T" ? "U" : upper,
+              });
+              return;
+            }
+          }
+        }
+
         let delta = 0;
 
         if (e.key === "ArrowDown") delta = m.rowHeight;
@@ -2594,7 +3009,7 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
         sc.targetScrollTop = Math.max(0, Math.min(maxScroll, sc.targetScrollTop + delta));
         scheduleRender();
       },
-      [getBasesPerRow, scheduleRender]
+      [emitThrottledSelection, ensureBpVisible, getBasesPerRow, scheduleRender]
     );
 
     return (
@@ -2616,6 +3031,17 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
           onPointerLeave={handlePointerLeave}
           onContextMenu={handleContextMenu}
           onKeyDown={handleKeyDown}
+          onFocus={() => {
+            canvasFocusedRef.current = true;
+            caretBlinkVisibleRef.current = true;
+            setCaretFocused(true);
+            scheduleRender();
+          }}
+          onBlur={() => {
+            canvasFocusedRef.current = false;
+            setCaretFocused(false);
+            scheduleRender();
+          }}
           aria-label={`Double-stranded DNA sequence viewer for ${construct.name}, ${construct.sequence.length.toLocaleString()} bp. Use arrow keys or Page Up and Page Down to scroll.`}
         />
       </div>

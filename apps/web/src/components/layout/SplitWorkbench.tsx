@@ -5,6 +5,7 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
+  ClipboardPaste,
   Copy,
   Crosshair,
   Dna,
@@ -16,11 +17,13 @@ import {
   GitMerge,
   Globe,
   Loader2,
+  Lock,
   Maximize2,
   Plus,
   RotateCw,
   Search,
   Sparkles,
+  Unlock,
   Upload,
   X,
   ZoomIn,
@@ -40,6 +43,7 @@ import {
   CircularMapCanvas,
   type CircularCanvasHit,
   type CircularMapCanvasHandle,
+  type DirectEditKeyAction,
   LinearMapCanvas,
   type LinearMapCanvasHandle,
   SequenceCanvas,
@@ -48,6 +52,12 @@ import {
   type TranslationTrackMode,
 } from "../../canvas";
 import { useWorkbenchStore } from "../../store/workbench-store";
+import {
+  type FindMaxMismatches,
+  type FindMatch,
+  type FindMode,
+  searchConstructMatches,
+} from "./find-matches";
 import { ContextMenu, type ContextMenuItem } from "../common";
 
 export interface SplitWorkbenchProps {
@@ -63,215 +73,6 @@ const TRANSLATION_MODES: Array<{ id: TranslationTrackMode; label: string }> = [
   { id: "frames_6", label: "6-Frame" },
 ];
 
-type FindMode = "dna" | "protein" | "feature";
-
-interface FindMatch {
-  start: number;
-  end: number;
-  wrapsOrigin?: boolean;
-  label: string;
-}
-
-const IUPAC_MAP: Record<string, string> = {
-  A: "A",
-  C: "C",
-  G: "G",
-  T: "T",
-  U: "T",
-  R: "[AG]",
-  Y: "[CT]",
-  S: "[GC]",
-  W: "[AT]",
-  K: "[GT]",
-  M: "[AC]",
-  B: "[CGT]",
-  D: "[AGT]",
-  H: "[ACT]",
-  V: "[ACG]",
-  N: "[ACGTN]",
-};
-
-function buildDnaRegex(motif: string, useIupac: boolean): RegExp | null {
-  const clean = motif.toUpperCase().replace(/[^ACGTURYSWKMBDHVN]/g, "");
-  if (clean.length < 3) return null;
-  const pattern = useIupac
-    ? clean
-        .split("")
-        .map((ch) => IUPAC_MAP[ch] ?? ch)
-        .join("")
-    : clean.replace(/U/g, "T");
-  try {
-    return new RegExp(pattern, "g");
-  } catch {
-    return null;
-  }
-}
-
-function searchConstructMatches(
-  construct: Construct,
-  cutSites: CutSite[],
-  rawQuery: string,
-  mode: FindMode,
-  includeRevComp: boolean,
-  useIupac: boolean,
-): FindMatch[] {
-  const q = rawQuery.trim();
-  if (!q) return [];
-  const seqLen = construct.sequence.length;
-  if (seqLen === 0) return [];
-
-  // Coordinate goto (e.g. `1420` or `1200..1850`) works in every mode
-  const rangeMatch = q.match(/^(\d+)\s*(?:\.\.|-|:)\s*(\d+)$/);
-  if (rangeMatch) {
-    const s = Math.max(1, Math.min(seqLen, Number(rangeMatch[1])));
-    const e = Math.max(1, Math.min(seqLen, Number(rangeMatch[2])));
-    return [
-      {
-        start: s - 1,
-        end: e,
-        wrapsOrigin: construct.topology === "circular" && s > e,
-        label: `bp ${s}..${e}`,
-      },
-    ];
-  }
-
-  const hits: FindMatch[] = [];
-  const seenKeys = new Set<string>();
-
-  if (mode === "feature") {
-    const lower = q.toLowerCase();
-    for (const f of construct.features) {
-      if (
-        f.name.toLowerCase().includes(lower) ||
-        f.type.toLowerCase().includes(lower)
-      ) {
-        const seg = f.segments[0];
-        const endSeg = f.segments[f.segments.length - 1];
-        if (!seg || !endSeg) continue;
-        const hasWrappingSeg = f.segments.some((sg) => sg.start > sg.end);
-        const key = `f:${seg.start}:${endSeg.end}`;
-        if (!seenKeys.has(key)) {
-          seenKeys.add(key);
-          hits.push({
-            start: seg.start,
-            end: endSeg.end,
-            wrapsOrigin:
-              construct.topology === "circular" &&
-              (hasWrappingSeg || endSeg.end < seg.start),
-            label: `${f.name} (${f.type})`,
-          });
-        }
-      }
-    }
-    for (const s of cutSites) {
-      if (
-        s.enzymeName.toLowerCase().includes(lower) ||
-        s.recognitionSeq.toLowerCase().includes(lower)
-      ) {
-        const key = `e:${s.recognitionStart}:${s.recognitionEnd}`;
-        if (!seenKeys.has(key)) {
-          seenKeys.add(key);
-          hits.push({
-            start: s.recognitionStart,
-            end: s.recognitionEnd,
-            wrapsOrigin: s.recognitionStart > s.recognitionEnd,
-            label: `${s.enzymeName} @ bp ${s.topCut + 1}`,
-          });
-        }
-      }
-    }
-    return hits.slice(0, 200);
-  }
-
-  if (mode === "protein") {
-    const peptide = q.toUpperCase().replace(/[^ACDEFGHIKLMNPQRSTVWY*]/g, "");
-    if (peptide.length < 2) return [];
-    const upperSeq = construct.sequence.toUpperCase();
-    // Forward frames 0, 1, 2
-    for (let frame = 0; frame < 3; frame++) {
-      const aa = translateDna(upperSeq, { frame: frame as 0 | 1 | 2 });
-      let idx = aa.indexOf(peptide);
-      while (idx !== -1 && hits.length < 150) {
-        const start = frame + idx * 3;
-        const end = Math.min(seqLen, start + peptide.length * 3);
-        const key = `+${start}:${end}`;
-        if (!seenKeys.has(key)) {
-          seenKeys.add(key);
-          hits.push({ start, end, wrapsOrigin: false, label: `Frame +${frame + 1}` });
-        }
-        idx = aa.indexOf(peptide, idx + 1);
-      }
-    }
-    // Reverse frames if RevComp enabled
-    if (includeRevComp) {
-      const rc = reverseComplement(upperSeq);
-      for (let frame = 0; frame < 3; frame++) {
-        const aa = translateDna(rc, { frame: frame as 0 | 1 | 2 });
-        let idx = aa.indexOf(peptide);
-        while (idx !== -1 && hits.length < 150) {
-          const rcStart = frame + idx * 3;
-          const rcEnd = rcStart + peptide.length * 3;
-          const start = Math.max(0, seqLen - rcEnd);
-          const end = Math.min(seqLen, seqLen - rcStart);
-          const key = `-${start}:${end}`;
-          if (!seenKeys.has(key)) {
-            seenKeys.add(key);
-            hits.push({ start, end, wrapsOrigin: false, label: `Frame -${frame + 1}` });
-          }
-          idx = aa.indexOf(peptide, idx + 1);
-        }
-      }
-    }
-    return hits;
-  }
-
-  // DNA search (>=3 bp, circular wrap-around aware)
-  const cleanMotif = q.toUpperCase().replace(/[^ACGTURYSWKMBDHVN]/g, "");
-  if (cleanMotif.length < 3) return [];
-  const upperSeq = construct.sequence.toUpperCase();
-  const isCircular = construct.topology === "circular";
-  const searchSpace =
-    isCircular && cleanMotif.length > 1
-      ? upperSeq + upperSeq.slice(0, Math.min(seqLen, cleanMotif.length - 1))
-      : upperSeq;
-
-  const scanStrand = (motif: string, strandTag: string) => {
-    const regex = buildDnaRegex(motif, useIupac);
-    if (!regex) return;
-    let m: RegExpExecArray | null;
-    while ((m = regex.exec(searchSpace)) !== null && hits.length < 250) {
-      const start = m.index;
-      if (start >= seqLen) break;
-      const rawEnd = start + m[0].length;
-      const wraps = isCircular && rawEnd > seqLen;
-      const end = wraps ? rawEnd - seqLen : rawEnd;
-      const key = `${start}:${end}:${strandTag}`;
-      if (!seenKeys.has(key)) {
-        seenKeys.add(key);
-        hits.push({
-          start,
-          end,
-          wrapsOrigin: wraps,
-          label: `${strandTag} bp ${start + 1}`,
-        });
-      }
-      // Advance by 1 to catch overlapping motifs
-      regex.lastIndex = m.index + 1;
-    }
-  };
-
-  scanStrand(cleanMotif, "+");
-  if (includeRevComp) {
-    const rcMotif = reverseComplement(cleanMotif);
-    if (rcMotif !== cleanMotif) {
-      scanStrand(rcMotif, "− (RC)");
-    }
-  }
-
-  hits.sort((a, b) => a.start - b.start);
-  return hits;
-}
-
 export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
   construct,
   cutSites,
@@ -283,6 +84,8 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
   const fontPreset = useWorkbenchStore((s) => s.fontPreset);
   const colorBlindSafe = useWorkbenchStore((s) => s.colorBlindSafe);
   const selection = useWorkbenchStore((s) => s.selection);
+  const directEditMode = useWorkbenchStore((s) => s.directEditMode);
+  const cursorBp = useWorkbenchStore((s) => s.cursorBp);
   const selectedFeatureId = useWorkbenchStore((s) => s.selectedFeatureId);
   const sequenceTracks = useWorkbenchStore((s) => s.sequenceTracks);
   const pendingScrollBp = useWorkbenchStore((s) => s.pendingScrollBp);
@@ -292,6 +95,11 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
   const findBarOpen = useWorkbenchStore((s) => s.findBarOpen);
 
   const setSelection = useWorkbenchStore((s) => s.setSelection);
+  const setDirectEditMode = useWorkbenchStore((s) => s.setDirectEditMode);
+  const setCursorBp = useWorkbenchStore((s) => s.setCursorBp);
+  const editActiveSequence = useWorkbenchStore((s) => s.editActiveSequence);
+  const copyActiveSelection = useWorkbenchStore((s) => s.copyActiveSelection);
+  const pasteIntoActiveConstruct = useWorkbenchStore((s) => s.pasteIntoActiveConstruct);
   const setSelectedFeatureId = useWorkbenchStore((s) => s.setSelectedFeatureId);
   const setHoverBp = useWorkbenchStore((s) => s.setHoverBp);
   const requestScrollToBp = useWorkbenchStore((s) => s.requestScrollToBp);
@@ -333,6 +141,7 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
   const [findMode, setFindMode] = useState<FindMode>("dna");
   const [findRevComp, setFindRevComp] = useState(true);
   const [findIupac, setFindIupac] = useState(true);
+  const [findMaxMismatches, setFindMaxMismatches] = useState<FindMaxMismatches>(0);
   const [findIdx, setFindIdx] = useState(0);
 
   // Right-click canvas context menu state
@@ -419,8 +228,18 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
       findMode,
       findRevComp,
       findIupac,
+      findMaxMismatches,
     );
-  }, [findBarOpen, construct, cutSites, findQuery, findMode, findRevComp, findIupac]);
+  }, [
+    findBarOpen,
+    construct,
+    cutSites,
+    findQuery,
+    findMode,
+    findRevComp,
+    findIupac,
+    findMaxMismatches,
+  ]);
 
   // Jump to first match when query/matches update
   useEffect(() => {
@@ -440,6 +259,7 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
     findMode,
     findRevComp,
     findIupac,
+    findMaxMismatches,
     construct?.id,
     cutSites,
   ]);
@@ -674,6 +494,65 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
     updateSequenceTracks({ translation: next.id });
   }, [sequenceTracks.translation, updateSequenceTracks]);
 
+  const handleDirectEditKey = useCallback(
+    (action: DirectEditKeyAction) => {
+      if (!construct || !directEditMode || construct.moleculeType === "protein") return;
+      if (action.kind === "type") {
+        if (selection) {
+          editActiveSequence("replace", selection.start, selection.end, action.base, {
+            silentToast: true,
+            warnOnCdsImpact: true,
+            preserveCaret: true,
+          });
+        } else {
+          const caret = Math.max(0, Math.min(construct.sequence.length, cursorBp ?? 0));
+          editActiveSequence("insert", caret, caret, action.base, {
+            silentToast: true,
+            warnOnCdsImpact: true,
+            preserveCaret: true,
+          });
+        }
+        return;
+      }
+      if (action.kind === "backspace") {
+        if (selection) {
+          editActiveSequence("delete", selection.start, selection.end, "", {
+            silentToast: true,
+            warnOnCdsImpact: true,
+            preserveCaret: true,
+          });
+        } else {
+          const caret = Math.max(0, Math.min(construct.sequence.length, cursorBp ?? 0));
+          if (caret > 0) {
+            editActiveSequence("delete", caret - 1, caret, "", {
+              silentToast: true,
+              warnOnCdsImpact: true,
+              preserveCaret: true,
+            });
+          }
+        }
+        return;
+      }
+      if (selection) {
+        editActiveSequence("delete", selection.start, selection.end, "", {
+          silentToast: true,
+          warnOnCdsImpact: true,
+          preserveCaret: true,
+        });
+      } else {
+        const caret = Math.max(0, Math.min(construct.sequence.length, cursorBp ?? 0));
+        if (caret < construct.sequence.length) {
+          editActiveSequence("delete", caret, caret + 1, "", {
+            silentToast: true,
+            warnOnCdsImpact: true,
+            preserveCaret: true,
+          });
+        }
+      }
+    },
+    [construct, cursorBp, directEditMode, editActiveSequence, selection],
+  );
+
   // Build right-click context menu items for Map & Sequence canvases
   const canvasMenuItems = useMemo<ContextMenuItem[]>(() => {
     if (!canvasMenu || !construct) return [];
@@ -713,8 +592,16 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
         id: "copy-sel",
         label: `Copy Selected ${isProtein ? "Protein" : isRna ? "RNA" : "DNA"} (${selectedSeq.length} ${unit})`,
         icon: <Copy className="w-3.5 h-3.5" />,
-        onSelect: () =>
-          void copyToClipboard(selectedSeq, `${selectedSeq.length} ${unit}`),
+        onSelect: () => {
+          if (activeRange && activeRange !== selection) {
+            setSelection(activeRange);
+          }
+          if (activeRange && activeRange === selection) {
+            void copyActiveSelection({ revComp: false });
+          } else {
+            void copyToClipboard(selectedSeq, `${selectedSeq.length} ${unit}`);
+          }
+        },
       });
       if (!isProtein) {
         items.push(
@@ -722,11 +609,16 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
             id: "copy-rc",
             label: "Copy Reverse Complement",
             icon: <ArrowLeftRight className="w-3.5 h-3.5" />,
-            onSelect: () =>
-              void copyToClipboard(
-                reverseComplement(selectedSeq, isRna),
-                `${selectedSeq.length} ${unit} RevComp`,
-              ),
+            onSelect: () => {
+              if (activeRange && activeRange === selection) {
+                void copyActiveSelection({ revComp: true });
+              } else {
+                void copyToClipboard(
+                  reverseComplement(selectedSeq, isRna),
+                  `${selectedSeq.length} ${unit} RevComp`,
+                );
+              }
+            },
           },
           {
             id: "copy-aa",
@@ -739,6 +631,24 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
           },
         );
       }
+    }
+
+    if (directEditMode && !isProtein) {
+      items.push(
+        {
+          id: "paste-seq",
+          label: "Paste Sequence",
+          icon: <ClipboardPaste className="w-3.5 h-3.5" />,
+          separatorBefore: items.length > 0 && !selectedSeq,
+          onSelect: () => void pasteIntoActiveConstruct({ revComp: false }),
+        },
+        {
+          id: "paste-rc",
+          label: "Paste Reverse Complement",
+          icon: <ArrowLeftRight className="w-3.5 h-3.5" />,
+          onSelect: () => void pasteIntoActiveConstruct({ revComp: true }),
+        },
+      );
     }
 
     if (construct.topology === "circular" && !isProtein) {
@@ -825,7 +735,11 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
     canvasMenu,
     construct,
     selection,
+    setSelection,
+    directEditMode,
     copyToClipboard,
+    copyActiveSelection,
+    pasteIntoActiveConstruct,
     rotateActiveOrigin,
     setFindBarOpen,
     openWizard,
@@ -974,7 +888,7 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
               }}
               placeholder={
                 findMode === "dna"
-                  ? "Find DNA motif (≥3 bp, e.g. GAATTC) or 1200..1850"
+                  ? "Find DNA (≥3 bp), bp 1420, or 1200..1850"
                   : findMode === "protein"
                     ? "Find peptide motif (e.g. MVSKG)"
                     : "Find feature or enzyme name (e.g. eGFP, EcoRI)"
@@ -1087,22 +1001,44 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
                   RC
                 </button>
                 {findMode === "dna" && (
-                  <button
-                    type="button"
-                    aria-pressed={findIupac}
-                    onClick={() => setFindIupac((v) => !v)}
-                    className={`px-1.5 py-0.5 rounded font-mono cursor-pointer ${
-                      findIupac
-                        ? isDark
-                          ? "bg-emerald-500/20 text-emerald-300"
-                          : "bg-emerald-100 text-emerald-800"
-                        : isDark
-                          ? "text-slate-400 hover:bg-white/[0.06]"
-                          : "text-slate-600 hover:bg-slate-100"
-                    }`}
-                  >
-                    IUPAC
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      aria-pressed={findIupac}
+                      onClick={() => setFindIupac((v) => !v)}
+                      className={`px-1.5 py-0.5 rounded font-mono cursor-pointer ${
+                        findIupac
+                          ? isDark
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : "bg-emerald-100 text-emerald-800"
+                          : isDark
+                            ? "text-slate-400 hover:bg-white/[0.06]"
+                            : "text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      IUPAC
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Allowed mismatches"
+                      aria-pressed={findMaxMismatches > 0}
+                      title="Cycle allowed mismatches (0–3 bp; requires ≥4 bp query)"
+                      onClick={() =>
+                        setFindMaxMismatches((m) => ((m + 1) % 4) as FindMaxMismatches)
+                      }
+                      className={`px-1.5 py-0.5 rounded font-mono cursor-pointer ${
+                        findMaxMismatches > 0
+                          ? isDark
+                            ? "bg-amber-500/20 text-amber-300"
+                            : "bg-amber-100 text-amber-900"
+                          : isDark
+                            ? "text-slate-400 hover:bg-white/[0.06]"
+                            : "text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      {findMaxMismatches} mm
+                    </button>
+                  </>
                 )}
               </div>
             )}
@@ -1538,6 +1474,33 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {construct.moleculeType !== "protein" && (
+                <button
+                  type="button"
+                  data-testid="direct-edit-toggle"
+                  aria-label="Toggle Direct Sequence Editing"
+                  aria-pressed={directEditMode}
+                  onClick={() => setDirectEditMode(!directEditMode)}
+                  title="Toggle Direct Sequence Editing (Cmd+E / Ctrl+E)"
+                  className={`px-1.5 py-0.5 rounded font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+                    directEditMode
+                      ? isDark
+                        ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                        : "bg-amber-100 text-amber-900 border border-amber-300"
+                      : isDark
+                        ? "text-slate-300 hover:bg-white/[0.06] hover:text-slate-100"
+                        : "text-slate-700 hover:bg-slate-200/70 hover:text-slate-900"
+                  }`}
+                >
+                  {directEditMode ? (
+                    <Unlock className="w-3 h-3" />
+                  ) : (
+                    <Lock className="w-3 h-3" />
+                  )}
+                  <span>{directEditMode ? "Editing" : "Locked"}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 aria-label="Find in construct"
@@ -1576,12 +1539,20 @@ export const SplitWorkbench: React.FC<SplitWorkbenchProps> = ({
               alignments={construct.alignments}
               selection={selection}
               selectedFeatureId={selectedFeatureId}
+              searchHighlights={
+                findBarOpen && findMatches.length > 0 ? findMatches : undefined
+              }
+              activeSearchIndex={findIdx}
+              directEditMode={directEditMode && construct.moleculeType !== "protein"}
+              cursorBp={cursorBp}
               theme={theme}
               fontPreset={fontPreset}
               colorBlindSafe={colorBlindSafe}
               tracks={effectiveSequenceTracks}
               className="w-full h-full"
               onSelectionChange={setSelection}
+              onCursorChange={setCursorBp}
+              onDirectEditKey={handleDirectEditKey}
               onFeatureClick={handleFeatureClick}
               onCutSiteClick={handleCutSiteClick}
               onPrimerClick={handlePrimerClick}

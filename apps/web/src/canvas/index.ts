@@ -24,9 +24,11 @@ export {
   SequenceCanvas,
   DEFAULT_SEQUENCE_TRACKS,
   type AminoAcidFormat,
+  type DirectEditKeyAction,
   type SequenceCanvasContextHit,
   type SequenceCanvasHandle,
   type SequenceCanvasProps,
+  type SequenceSearchHighlight,
   type SequenceTrackVisibility,
   type TranslationTrackMode,
 } from "./SequenceCanvas";

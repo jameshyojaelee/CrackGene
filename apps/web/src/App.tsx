@@ -4,8 +4,6 @@ import {
   type Construct,
   type SyncEvent,
   decodeEmbedConstructPayload,
-  reverseComplement,
-  sliceCircular,
 } from "@pstash/bio-core";
 import {
   DEFAULT_LEFT_SIDEBAR_WIDTH,
@@ -604,6 +602,111 @@ export function App() {
       // Guard remaining workbench shortcuts while a modal is open
       if (anyModalOpen) return;
 
+      // Cmd+S / Ctrl+S -> Save active construct (vault disk or local persistence)
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void store.saveActiveConstruct();
+        return;
+      }
+
+      // Cmd+N / Ctrl+N -> New Construct Modal (when not typing in a text field)
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n" && !isEditableElement(e.target)) {
+        e.preventDefault();
+        store.setNewConstructOpen(true);
+        return;
+      }
+
+      // Cmd+E / Ctrl+E -> Toggle Direct Sequence Edit mode
+      if (
+        mod &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "e" &&
+        !isEditableElement(e.target) &&
+        store.viewMode !== "notebook"
+      ) {
+        e.preventDefault();
+        store.setDirectEditMode(!store.directEditMode);
+        return;
+      }
+
+      // Cmd+A / Ctrl+A -> Select entire active construct
+      if (
+        mod &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "a" &&
+        !isEditableElement(e.target) &&
+        store.viewMode !== "notebook"
+      ) {
+        const active = store.constructs.find((c) => c.id === store.activeConstructId);
+        if (active && active.sequence.length > 0) {
+          e.preventDefault();
+          store.setSelection({
+            start: 0,
+            end: active.sequence.length,
+            wrapsOrigin: false,
+          });
+          if (store.viewMode === "split" || store.viewMode === "sequence") {
+            (
+              document.querySelector(
+                'canvas[aria-label*="sequence viewer"]',
+              ) as HTMLCanvasElement | null
+            )?.focus({ preventScroll: true });
+          }
+        }
+        return;
+      }
+
+      // Cmd+C / Ctrl+C -> Feature-preserving copy (only when no DOM text is selected)
+      if (
+        mod &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "c" &&
+        !isEditableElement(e.target) &&
+        store.viewMode !== "notebook"
+      ) {
+        const domSel = typeof window !== "undefined" ? window.getSelection()?.toString() : "";
+        if (!domSel && store.selection) {
+          e.preventDefault();
+          void store.copyActiveSelection({ revComp: false });
+        }
+        return;
+      }
+
+      // Cmd+X / Ctrl+X -> Cut selection in Direct Edit mode (only when no DOM text is selected)
+      if (
+        mod &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "x" &&
+        !isEditableElement(e.target) &&
+        store.viewMode !== "notebook"
+      ) {
+        const domSel = typeof window !== "undefined" ? window.getSelection()?.toString() : "";
+        if (!domSel && store.directEditMode && store.selection) {
+          e.preventDefault();
+          void store.copyActiveSelection({ revComp: false, cut: true });
+        }
+        return;
+      }
+
+      // Cmd+Shift+V / Ctrl+Shift+V -> Paste Reverse Complement in Direct Edit mode
+      if (
+        mod &&
+        e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "v" &&
+        !isEditableElement(e.target) &&
+        store.viewMode !== "notebook" &&
+        store.directEditMode
+      ) {
+        e.preventDefault();
+        void store.pasteIntoActiveConstruct({ revComp: true });
+        return;
+      }
+
       // `?` (Shift+/) when not typing -> Keyboard Shortcuts Modal
       if (e.key === "?" && !mod && !e.altKey && !isEditableElement(e.target)) {
         e.preventDefault();
@@ -686,29 +789,11 @@ export function App() {
           store.setViewMode("notebook");
           return;
         }
-        // Alt+Shift+C -> Copy Reverse Complement of active selection
+        // Alt+Shift+C -> Copy Reverse Complement of active selection (feature-preserving)
         if (e.code === "KeyC") {
-          const active = store.constructs.find(
-            (c) => c.id === store.activeConstructId,
-          );
-          if (active && store.selection) {
+          if (store.selection) {
             e.preventDefault();
-            const wraps =
-              store.selection.wrapsOrigin ??
-              store.selection.start > store.selection.end;
-            const seq = wraps
-              ? sliceCircular(
-                  active.sequence,
-                  store.selection.start,
-                  store.selection.end,
-                )
-              : active.sequence.slice(store.selection.start, store.selection.end);
-            if (seq) {
-              void store.copyToClipboard(
-                reverseComplement(seq),
-                `${seq.length} bp RevComp`,
-              );
-            }
+            void store.copyActiveSelection({ revComp: true });
           }
           return;
         }
@@ -742,7 +827,42 @@ export function App() {
     };
 
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    const onPaste = (e: ClipboardEvent) => {
+      const store = useWorkbenchStore.getState();
+      const anyModalOpen =
+        store.commandPaletteOpen ||
+        store.settingsOpen ||
+        store.migrationWizardOpen ||
+        store.wizardState.isOpen ||
+        store.newConstructOpen ||
+        store.quickStartOpen ||
+        store.shortcutsOpen ||
+        store.scientificValidationOpen ||
+        store.limsOpen ||
+        Boolean(store.activeProposalId) ||
+        store.wave1ToolsOpen ||
+        store.wave2StudioOpen ||
+        store.campaignBoardOpen ||
+        store.orderPlannerOpen ||
+        store.collabModalOpen;
+      if (
+        anyModalOpen ||
+        isEditableElement(e.target) ||
+        store.viewMode === "notebook" ||
+        !store.directEditMode
+      ) {
+        return;
+      }
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      if (!text) return;
+      e.preventDefault();
+      void store.pasteIntoActiveConstruct({ revComp: false, rawTextOverride: text });
+    };
+    window.addEventListener("paste", onPaste);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("paste", onPaste);
+    };
   }, []);
 
   // Live WebSocket bridge listener (dynamic port lookup in Tauri via get_bridge_status / ws_bridge_status)

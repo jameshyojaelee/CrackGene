@@ -36,6 +36,7 @@ import {
   type SyncEvent,
   type VerificationReport,
   calculateTm,
+  checkEditCdsImpact,
   cleanPastedDna,
   createBaseConstruct,
   deleteRange,
@@ -50,12 +51,21 @@ import {
   parseMultipleConstructs,
   parseTrace,
   replaceRange,
+  reverseComplement,
   reverseComplementConstruct,
   rotateOrigin,
   serializeConstruct,
   serializeMultipleConstructs,
   verifySangerTraces,
 } from "@pstash/bio-core";
+import {
+  type SequenceClipboardFeature,
+  extractSliceWithFeatures,
+  getSequenceClipboardSnapshot,
+  matchesClipboardSequence,
+  remapClipboardFeaturesForInsert,
+  setSequenceClipboardSnapshot,
+} from "../lib/sequence-clipboard";
 import {
   DEFAULT_AI_PROVIDER_CONFIG,
   type AiChatMessage,
@@ -328,9 +338,13 @@ function applyHistoryTransition(
       ...state.constructRevisions,
       [current.id]: nextRev,
     },
-    verificationReports: nextReports,
+      verificationReports: nextReports,
     activeConstructId: current.id,
     openTabIds,
+    cursorBp:
+      state.cursorBp !== null
+        ? Math.min(state.cursorBp, entry.previous.sequence.length)
+        : null,
     [sourceKey]: sourceStack,
     [targetKey]: trimHistoryToBudget([
       ...existingTargetStack,
@@ -1248,6 +1262,8 @@ export interface WorkbenchState {
   openTabIds: string[];
   activeConstructId: string | null;
   selection: BaseSelection | null;
+  directEditMode: boolean;
+  cursorBp: number | null;
   selectedFeatureId: string | null;
   hoverBp: number | null;
   pendingScrollBp: number | null;
@@ -1343,6 +1359,8 @@ export interface WorkbenchState {
   openConstructByName: (name: string) => void;
   closeTab: (id: string) => void;
   setSelection: (selection: BaseSelection | null) => void;
+  setDirectEditMode: (enabled: boolean) => void;
+  setCursorBp: (bp: number | null) => void;
   selectRange: (start: number, end: number, wrapsOrigin?: boolean, scroll?: boolean) => void;
   setSelectedFeatureId: (id: string | null) => void;
   setHoverBp: (bp: number | null) => void;
@@ -1416,7 +1434,23 @@ export interface WorkbenchState {
     start: number,
     end: number,
     rawSeq?: string,
+    options?: {
+      carriedFeatures?: SequenceClipboardFeature[];
+      pasteAsRevComp?: boolean;
+      silentToast?: boolean;
+      warnOnCdsImpact?: boolean;
+      preserveCaret?: boolean;
+    },
   ) => void;
+  copyActiveSelection: (options?: {
+    revComp?: boolean;
+    cut?: boolean;
+  }) => Promise<boolean>;
+  pasteIntoActiveConstruct: (options?: {
+    revComp?: boolean;
+    rawTextOverride?: string;
+  }) => Promise<boolean>;
+  saveActiveConstruct: () => Promise<boolean>;
   undo: () => void;
   redo: () => void;
 
@@ -1592,6 +1626,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         : [],
   activeConstructId: initialActiveId,
   selection: null,
+  directEditMode: false,
+  cursorBp: null,
   selectedFeatureId: null,
   hoverBp: null,
   pendingScrollBp: null,
@@ -1803,6 +1839,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         activeConstructId: id,
         openTabIds,
         selection: null,
+        cursorBp: null,
         selectedFeatureId: null,
         pendingScrollBp: null,
       };
@@ -1847,6 +1884,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         openTabIds: nextTabs,
         activeConstructId: nextActive,
         selection: null,
+        cursorBp: null,
         selectedFeatureId: null,
         pendingScrollBp: null,
       };
@@ -1855,6 +1893,44 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   },
 
   setSelection: (selection) => set({ selection }),
+
+  setDirectEditMode: (enabled) => {
+    const state = get();
+    const active = state.constructs.find((c) => c.id === state.activeConstructId);
+    if (enabled && active?.moleculeType === "protein") {
+      state.addToast({
+        kind: "warning",
+        title: "Direct sequence editing is unavailable for protein constructs",
+      });
+      set({ directEditMode: false, cursorBp: null });
+      return;
+    }
+    if (!enabled) {
+      set({ directEditMode: false, cursorBp: null });
+      return;
+    }
+    const seqLen = active?.sequence.length ?? 0;
+    const clampedCaret =
+      state.cursorBp !== null
+        ? Math.max(0, Math.min(seqLen, state.cursorBp))
+        : 0;
+    set({
+      directEditMode: true,
+      cursorBp: state.selection ? null : clampedCaret,
+    });
+  },
+
+  setCursorBp: (bp) => {
+    if (bp === null) {
+      set({ cursorBp: null });
+      return;
+    }
+    const state = get();
+    const active = state.constructs.find((c) => c.id === state.activeConstructId);
+    const seqLen = active?.sequence.length ?? 0;
+    const clamped = Math.max(0, Math.min(seqLen, Math.round(bp)));
+    set({ cursorBp: clamped });
+  },
 
   selectRange: (start, end, wrapsOrigin, scroll = true) => {
     const active = get().constructs.find((c) => c.id === get().activeConstructId);
@@ -2217,6 +2293,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         undoStack: nextUndo,
         redoStack: [],
         dirtyConstructIds,
+        ...(prev.id === state.activeConstructId && state.cursorBp !== null
+          ? { cursorBp: Math.min(state.cursorBp, stamped.sequence.length) }
+          : {}),
       };
     });
     schedulePersistDocs(get, set);
@@ -2315,6 +2394,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
           ? {
               activeConstructId: clean.id,
               selection: null,
+              cursorBp: null,
               selectedFeatureId: null,
             }
           : {}),
@@ -2437,6 +2517,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         loadedTracesByConstruct,
         diskSourcesByConstructId,
         selection: null,
+        cursorBp: null,
         selectedFeatureId: null,
       };
     });
@@ -2479,7 +2560,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     }
     const rotated = rotateOrigin(active, norm);
     state.updateConstruct(rotated, `Set origin to bp ${norm + 1}`);
-    set({ selection: null, selectedFeatureId: null });
+    set({ selection: null, cursorBp: null, selectedFeatureId: null });
     state.addToast({
       kind: "success",
       title: `Rotated origin to bp ${(norm + 1).toLocaleString()}`,
@@ -2493,7 +2574,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     if (!active) return;
     const flipped = reverseComplementConstruct(active);
     state.updateConstruct(flipped, "Flip construct (5'↔3' reverse complement)");
-    set({ selection: null, selectedFeatureId: null });
+    set({ selection: null, cursorBp: null, selectedFeatureId: null });
     state.addToast({
       kind: "success",
       title: `Flipped ${active.name}`,
@@ -2501,7 +2582,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     });
   },
 
-  editActiveSequence: (mode, start, end, rawSeq = "") => {
+  editActiveSequence: (mode, start, end, rawSeq = "", options) => {
     const state = get();
     const active = state.constructs.find((c) => c.id === state.activeConstructId);
     if (!active) return;
@@ -2534,9 +2615,34 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       return;
     }
 
+    let impactDangerTitle: string | null = null;
+    let impactDangerDesc: string | null = null;
+    if (options?.warnOnCdsImpact) {
+      try {
+        const impactEnd = mode === "insert" ? normStart : normEnd;
+        const impactSeq = mode === "delete" ? "" : cleaned;
+        const report = checkEditCdsImpact(active, normStart, impactEnd, impactSeq);
+        if (report.severity === "danger" && report.affectedFeatures.length > 0) {
+          const flagged = report.affectedFeatures.filter(
+            (f) => f.frameshift || f.introducesPrematureStop,
+          );
+          const names = (flagged.length > 0 ? flagged : report.affectedFeatures)
+            .map((f) => f.featureName)
+            .slice(0, 3)
+            .join(", ");
+          const first = (flagged[0] ?? report.affectedFeatures[0])!;
+          impactDangerTitle = `CDS impact in ${names}`;
+          impactDangerDesc = `${first.summary} · Press Cmd/Ctrl+Z to undo.`;
+        }
+      } catch {
+        // Ignore impact check failures on edge ranges
+      }
+    }
+
     let updated: Construct;
     let summary: string;
     let nextSelection: BaseSelection | null = null;
+    let nextCaret: number | null = null;
     const unit = active.moleculeType === "RNA" ? "nt" : "bp";
 
     try {
@@ -2547,22 +2653,30 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
           ? `Delete ${deletedLen} ${unit} across origin (${normStart + 1}..${normEnd})`
           : `Delete ${deletedLen} ${unit} (${normStart + 1}..${normEnd})`;
         nextSelection = null;
+        nextCaret = wraps ? 0 : Math.min(updated.sequence.length, normStart);
       } else if (mode === "insert") {
         if (!cleaned) return;
         updated = insertSequence(active, normStart, cleaned);
         summary = `Insert ${cleaned.length} ${unit} at ${unit} ${normStart + 1}`;
-        nextSelection = {
-          start: normStart,
-          end: Math.min(updated.sequence.length, normStart + cleaned.length),
-          wrapsOrigin: false,
-        };
+        nextCaret = Math.min(updated.sequence.length, normStart + cleaned.length);
+        nextSelection = options?.preserveCaret
+          ? null
+          : {
+              start: normStart,
+              end: nextCaret,
+              wrapsOrigin: false,
+            };
       } else {
         if (deletedLen <= 0 && !cleaned) return;
         updated = replaceRange(active, normStart, normEnd, cleaned);
         summary = wraps
           ? `Replace ${deletedLen} ${unit} across origin with ${cleaned.length} ${unit}`
           : `Replace ${deletedLen} ${unit} with ${cleaned.length} ${unit} at ${unit} ${normStart + 1}`;
-        if (cleaned.length > 0 && updated.sequence.length > 0) {
+        const insertAt = wraps
+          ? Math.max(0, Math.min(updated.sequence.length, normStart - normEnd))
+          : Math.min(normStart, updated.sequence.length);
+        nextCaret = Math.min(updated.sequence.length, insertAt + cleaned.length);
+        if (!options?.preserveCaret && cleaned.length > 0 && updated.sequence.length > 0) {
           const selStart = wraps
             ? Math.max(0, Math.min(updated.sequence.length - 1, normStart - normEnd))
             : Math.min(normStart, updated.sequence.length);
@@ -2570,6 +2684,33 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
           nextSelection = { start: selStart, end: selEnd, wrapsOrigin: false };
         } else {
           nextSelection = null;
+        }
+      }
+
+      if (
+        (mode === "insert" || mode === "replace") &&
+        cleaned.length > 0 &&
+        options?.carriedFeatures &&
+        options.carriedFeatures.length > 0
+      ) {
+        const insertAt =
+          mode === "insert"
+            ? normStart
+            : wraps
+              ? Math.max(0, normStart - normEnd)
+              : normStart;
+        const remapped = remapClipboardFeaturesForInsert(
+          options.carriedFeatures,
+          cleaned.length,
+          insertAt,
+          Boolean(options.pasteAsRevComp),
+        );
+        if (remapped.length > 0) {
+          updated = {
+            ...updated,
+            features: [...updated.features, ...remapped],
+          };
+          summary = `${summary} (+${remapped.length} feature${remapped.length === 1 ? "" : "s"})`;
         }
       }
     } catch (err) {
@@ -2582,12 +2723,165 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     }
 
     state.updateConstruct(updated, summary);
-    set({ selection: nextSelection, selectedFeatureId: null });
+    set({
+      selection: nextSelection,
+      selectedFeatureId: null,
+      ...(options?.preserveCaret ? { cursorBp: nextCaret } : {}),
+    });
+
+    if (impactDangerTitle && impactDangerDesc) {
+      state.addToast({
+        kind: "warning",
+        title: impactDangerTitle,
+        description: impactDangerDesc,
+        durationMs: 4500,
+      });
+    } else if (!options?.silentToast) {
+      state.addToast({
+        kind: "success",
+        title: summary,
+        description: `${updated.sequence.length.toLocaleString()} ${unit} total`,
+      });
+    }
+  },
+
+  copyActiveSelection: async (options) => {
+    const state = get();
+    const active = state.constructs.find((c) => c.id === state.activeConstructId);
+    if (!active || !state.selection) return false;
+    if (active.moleculeType === "protein") {
+      const s = Math.max(0, Math.min(active.sequence.length, state.selection.start));
+      const e = Math.max(s, Math.min(active.sequence.length, state.selection.end));
+      const slice = active.sequence.slice(s, e);
+      if (!slice) return false;
+      setSequenceClipboardSnapshot(null);
+      return state.copyToClipboard(slice, `${slice.length} aa`);
+    }
+
+    const revComp = Boolean(options?.revComp);
+    const snapshot = extractSliceWithFeatures(active, state.selection, { revComp });
+    if (!snapshot) return false;
+    setSequenceClipboardSnapshot(snapshot);
+
+    const unit = active.moleculeType === "RNA" ? "nt" : "bp";
+    const featSuffix =
+      snapshot.features.length > 0
+        ? ` (+${snapshot.features.length} feature${snapshot.features.length === 1 ? "" : "s"})`
+        : "";
+    const verb = options?.cut ? "cut" : revComp ? "RevComp" : "";
+    const labelParts = [`${snapshot.sequence.length} ${unit}`, verb].filter(Boolean).join(" ");
+    const copied = await state.copyToClipboard(snapshot.sequence, `${labelParts}${featSuffix}`);
+
+    if (options?.cut) {
+      const latest = get();
+      if (latest.activeConstructId === active.id && latest.directEditMode && latest.selection) {
+        latest.editActiveSequence("delete", latest.selection.start, latest.selection.end, "", {
+          silentToast: copied,
+          warnOnCdsImpact: true,
+          preserveCaret: true,
+        });
+      }
+    }
+    return copied;
+  },
+
+  pasteIntoActiveConstruct: async (options) => {
+    const state = get();
+    const active = state.constructs.find((c) => c.id === state.activeConstructId);
+    if (!active || !state.directEditMode || active.moleculeType === "protein") {
+      return false;
+    }
+
+    let rawText = options?.rawTextOverride ?? "";
+    if (!rawText && typeof navigator !== "undefined" && navigator.clipboard?.readText) {
+      try {
+        rawText = await navigator.clipboard.readText();
+      } catch {
+        rawText = "";
+      }
+    }
+    const snapshot = getSequenceClipboardSnapshot();
+    if (!rawText && snapshot?.sequence) {
+      rawText = snapshot.sequence;
+    }
+
+    const hasMatchedFeatures =
+      Boolean(snapshot && snapshot.features.length > 0) &&
+      matchesClipboardSequence(snapshot, rawText, active.moleculeType);
+
+    let cleaned = cleanSequenceForMolecule(rawText, active.moleculeType);
+    if (!cleaned) {
+      state.addToast({
+        kind: "warning",
+        title: "Nothing to paste",
+        description: "Clipboard does not contain valid DNA/RNA bases.",
+      });
+      return false;
+    }
+
+    const pasteAsRevComp = Boolean(options?.revComp);
+    if (pasteAsRevComp) {
+      cleaned = reverseComplement(cleaned, active.moleculeType === "RNA");
+    }
+
+    const carriedFeatures = hasMatchedFeatures && snapshot ? snapshot.features : undefined;
+    if (state.selection) {
+      state.editActiveSequence("replace", state.selection.start, state.selection.end, cleaned, {
+        carriedFeatures,
+        pasteAsRevComp,
+        warnOnCdsImpact: true,
+        preserveCaret: true,
+      });
+    } else {
+      const insertAt = Math.max(0, Math.min(active.sequence.length, state.cursorBp ?? 0));
+      state.editActiveSequence("insert", insertAt, insertAt, cleaned, {
+        carriedFeatures,
+        pasteAsRevComp,
+        warnOnCdsImpact: true,
+        preserveCaret: true,
+      });
+    }
+
+    const nextCaret = get().cursorBp;
+    const updatedActive = get().constructs.find((c) => c.id === active.id);
+    if (typeof nextCaret === "number" && updatedActive && updatedActive.sequence.length > 0) {
+      get().requestScrollToBp(Math.max(0, Math.min(updatedActive.sequence.length - 1, nextCaret)));
+    }
+    return true;
+  },
+
+  saveActiveConstruct: async () => {
+    const state = get();
+    const active = state.constructs.find((c) => c.id === state.activeConstructId);
+    if (!active) return false;
+
+    const invokeFn = getTauriInvoke();
+    if (invokeFn && state.vaultFolderPath) {
+      return state.saveConstructToVault(active.id, invokeFn);
+    }
+
+    cancelScheduledDocSave();
+    const res = writeDocsNow(get());
+    if (!res.ok) {
+      set({ persistenceStatus: "failed", persistenceError: res.error });
+      return false;
+    }
+    set({
+      persistenceStatus: "saved",
+      persistenceError: null,
+      dirtyConstructIds: [],
+    });
+
     state.addToast({
       kind: "success",
-      title: summary,
-      description: `${updated.sequence.length.toLocaleString()} ${unit} total`,
+      title: `Saved ${active.name} in local workspace`,
+      description: `${active.sequence.length.toLocaleString()} ${active.moleculeType === "protein" ? "aa" : "bp"} · Persisted locally`,
+      action: {
+        label: "Export .pstash.json",
+        onClick: () => get().exportConstruct(active, "pstash"),
+      },
     });
+    return true;
   },
 
   undo: () => {
@@ -4298,6 +4592,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       openTabIds: starters.map((c) => c.id),
       activeConstructId: starters[0].id,
       selection: null,
+      directEditMode: false,
+      cursorBp: null,
       selectedFeatureId: null,
       oligos,
       notes,
