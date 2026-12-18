@@ -6,6 +6,7 @@ export interface ConfirmModalProps {
   isOpen: boolean;
   title: string;
   description: string;
+  children?: React.ReactNode;
   details?: string[];
   confirmLabel?: string;
   cancelLabel?: string;
@@ -21,6 +22,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   isOpen,
   title,
   description,
+  children,
   details,
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
@@ -63,7 +65,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden cg-modal-in ${
+        className={`w-full max-w-md max-h-full rounded-2xl border shadow-2xl overflow-y-auto cg-modal-in ${
           isDark
             ? "bg-[#12151E] border-white/[0.14] text-slate-100"
             : "bg-white border-slate-200 text-slate-900"
@@ -110,6 +112,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           <p className={`text-xs leading-relaxed ${isDark ? "text-slate-300" : "text-slate-700"}`}>
             {description}
           </p>
+
+          {children}
 
           {details && details.length > 0 && (
             <ul
