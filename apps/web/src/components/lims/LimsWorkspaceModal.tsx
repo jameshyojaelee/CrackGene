@@ -14,7 +14,7 @@ import {
   LimsDatabase,
   createDefaultLimsDatabase,
 } from "@pstash/lims-core";
-import { useModalFocusTrap } from "../common";
+import { ConfirmModal, useModalFocusTrap } from "../common";
 import {
   downloadTextFile,
   getLimsPalette,
@@ -25,6 +25,7 @@ import { RegistryTab } from "./RegistryTab";
 import { InventoryGridTab } from "./InventoryGridTab";
 import { StructuredElnTab } from "./StructuredElnTab";
 import { SchemaBuilderTab } from "./SchemaBuilderTab";
+import { prepareSnapshotImport } from "./snapshotImport";
 
 export const LIMS_STORAGE_KEY = "pstash.lims.v1";
 export const LIMS_UPDATED_EVENT = "pstash:lims-updated";
@@ -81,12 +82,19 @@ export const LimsWorkspaceModal: React.FC<LimsWorkspaceModalProps> = ({
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const importRequest = useRef(0);
 
   const [db, setDb] = useState<LimsDatabase>(() => loadOrCreateLimsDb(constructs));
   const [revision, setRevision] = useState(0);
   const [activeTab, setActiveTab] = useState<LimsWorkspaceTab>(initialTab);
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
   const [selectedBoxId, setSelectedBoxId] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<{
+    filename: string;
+    snapshot: ReturnType<typeof prepareSnapshotImport>;
+    saveFailed?: boolean;
+  } | null>(null);
+  const [importCount, setImportCount] = useState(0);
 
   useModalFocusTrap(isOpen, dialogRef, onClose);
 
@@ -108,6 +116,8 @@ export const LimsWorkspaceModal: React.FC<LimsWorkspaceModalProps> = ({
       } else {
         setActiveTab(initialTab);
       }
+    } else {
+      setPendingImport(null);
     }
   }, [isOpen, initialTab, initialEntityId, constructs]);
 
@@ -125,34 +135,63 @@ export const LimsWorkspaceModal: React.FC<LimsWorkspaceModalProps> = ({
 
   if (!isOpen) return null;
 
-  const entityCount = db.listEntities().filter((e) => e.status !== "archived").length;
+  const entities = db.listEntities();
+  const entityCount = entities.filter((e) => e.status !== "archived").length;
   const containerCount = db.listContainers().length;
   const lowStockCount = db.getLowStockAlerts().length;
   const elnCount = db.listElnEntries().length;
   const schemaCount = db.listSchemas().length;
 
+  const downloadSnapshot = () =>
+    downloadTextFile(
+      `pstash-lims-${new Date().toISOString().slice(0, 10)}.lims.json`,
+      db.toJSON(),
+      "application/json"
+    );
+
   const handleImportSnapshot = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
+    input.value = "";
+    const request = ++importRequest.current;
+    const isCurrent = () => request === importRequest.current && input === fileInputRef.current;
     try {
       const text = await file.text();
-      const restored = LimsDatabase.fromJSON(text);
-      setDb(restored);
-      persistDb(restored);
-      onNotify?.({
-        kind: "success",
-        title: "Imported LIMS snapshot",
-        description: `${restored.listEntities().length} entities loaded`,
-      });
+      if (!isCurrent()) return;
+      setPendingImport({ filename: file.name, snapshot: prepareSnapshotImport(text) });
     } catch (err) {
+      if (!isCurrent()) return;
       onNotify?.({
         kind: "error",
         title: "Invalid LIMS snapshot file",
         description: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      e.target.value = "";
     }
+  };
+
+  const confirmImport = () => {
+    if (!pendingImport) return;
+    const { snapshot } = pendingImport;
+    // A replacement must be durable before we discard the active workspace.
+    try {
+      window.localStorage.setItem(LIMS_STORAGE_KEY, snapshot.serialized);
+    } catch {
+      setPendingImport({ ...pendingImport, saveFailed: true });
+      return;
+    }
+    setDb(snapshot.database);
+    setSelectedEntityId(null);
+    setSelectedBoxId(null);
+    setImportCount((n) => n + 1);
+    setRevision((r) => r + 1);
+    setPendingImport(null);
+    window.dispatchEvent(new Event(LIMS_UPDATED_EVENT));
+    onNotify?.({
+      kind: "success",
+      title: "Imported LIMS snapshot",
+      description: `${snapshot.entities} entities loaded`,
+    });
   };
 
   const handleResetDemo = () => {
@@ -193,8 +232,10 @@ export const LimsWorkspaceModal: React.FC<LimsWorkspaceModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
+      {/* Only the topmost dialog should trap Tab and Escape. */}
       <div
-        ref={dialogRef}
+        ref={pendingImport ? null : dialogRef}
+        inert={!!pendingImport}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -267,13 +308,7 @@ export const LimsWorkspaceModal: React.FC<LimsWorkspaceModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() =>
-                downloadTextFile(
-                  `pstash-lims-${new Date().toISOString().slice(0, 10)}.lims.json`,
-                  db.toJSON(),
-                  "application/json"
-                )
-              }
+              onClick={downloadSnapshot}
               className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs ${p.buttonSecondary}`}
               title="Export LIMS JSON snapshot"
             >
@@ -299,8 +334,8 @@ export const LimsWorkspaceModal: React.FC<LimsWorkspaceModalProps> = ({
           </div>
         </div>
 
-        {/* Active Tab Body */}
-        <div className="min-h-0 flex-1 overflow-hidden p-3.5">
+        {/* Discard tab-local selections and drafts only after a successful import. */}
+        <div key={importCount} className="min-h-0 flex-1 overflow-hidden p-3.5">
           {activeTab === "registry" && (
             <RegistryTab
               db={db}
@@ -356,6 +391,55 @@ export const LimsWorkspaceModal: React.FC<LimsWorkspaceModalProps> = ({
           )}
         </div>
       </div>
+      {pendingImport && (
+        <ConfirmModal
+          isOpen
+          isDark={p.isDark}
+          title="Import LIMS snapshot?"
+          description="Importing this file will replace your entire LIMS workspace, including archived records. You can save a copy before continuing."
+          confirmLabel="Replace workspace"
+          onCancel={() => setPendingImport(null)}
+          onConfirm={confirmImport}
+        >
+          <p className="break-all font-mono text-xs">{pendingImport.filename}</p>
+          <table className="w-full text-right text-xs tabular-nums">
+            <thead className={p.tableHeader}>
+              <tr>
+                <th scope="col" className="px-2 py-2 text-left">Records</th>
+                <th scope="col" className="px-2 py-2">Current</th>
+                <th scope="col" className="px-2 py-2">Incoming</th>
+              </tr>
+            </thead>
+            <tbody className={`divide-y ${p.divider}`}>
+              {[
+                ["Registry entries", entities.length, pendingImport.snapshot.entities],
+                ["Containers", containerCount, pendingImport.snapshot.containers],
+                ["ELN entries", elnCount, pendingImport.snapshot.elnEntries],
+              ].map(([label, current, incoming]) => (
+                <tr key={label}>
+                  <th scope="row" className="px-2 py-2 text-left font-normal">{label}</th>
+                  <td className="px-2 py-2">{current}</td>
+                  <td className="px-2 py-2 font-semibold">{incoming}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button
+            type="button"
+            onClick={downloadSnapshot}
+            className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs ${p.buttonSecondary}`}
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download current snapshot
+          </button>
+          {pendingImport.saveFailed && (
+            <p role="alert" className={`rounded-md p-2 text-xs ${p.badgeDanger}`}>
+              Could not save LIMS snapshot. Your workspace is unchanged. Check available
+              storage and permissions, then try again.
+            </p>
+          )}
+        </ConfirmModal>
+      )}
     </div>
   );
 };
