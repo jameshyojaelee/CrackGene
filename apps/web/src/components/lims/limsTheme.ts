@@ -54,6 +54,7 @@ export function downloadTextFile(
   content: string,
   mimeType = "text/plain;charset=utf-8"
 ): void {
+  if (typeof document === "undefined" || typeof URL === "undefined") return;
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -62,5 +63,6 @@ export function downloadTextFile(
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  // Delay revocation slightly so Safari / macOS WKWebView never aborts the read before saving.
+  globalThis.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

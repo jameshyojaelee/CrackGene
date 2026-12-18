@@ -46,7 +46,18 @@ async function expectUnchanged(page: Page) {
   await expect(page.getByText(success, { exact: true })).toHaveCount(0);
 }
 
+const consoleErrors: string[] = [];
+const pageErrors: string[] = [];
+
 test.beforeEach(async ({ page }) => {
+  consoleErrors.length = 0;
+  pageErrors.length = 0;
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (err) => {
+    pageErrors.push(err.message);
+  });
   await page.addInitScript(({ key, initial }) => {
     localStorage.setItem("pstash.prefs.v1", JSON.stringify({ quickStartDismissed: true }));
     if (!localStorage.getItem(key)) localStorage.setItem(key, initial);
@@ -56,6 +67,11 @@ test.beforeEach(async ({ page }) => {
   await page.evaluate(() => {
     window.addEventListener("pstash:lims-updated", () => performance.mark("lims-update"));
   });
+});
+
+test.afterEach(() => {
+  expect(pageErrors, `Uncaught page errors:\n${pageErrors.join("\n")}`).toEqual([]);
+  expect(consoleErrors, `Console errors:\n${consoleErrors.join("\n")}`).toEqual([]);
 });
 
 test("previews the file and counts, then allows Cancel, Escape and same-file import", async ({ page }) => {
@@ -73,7 +89,9 @@ test("previews the file and counts, then allows Cancel, Escape and same-file imp
   const downloadPromise = page.waitForEvent("download");
   await dialog.getByRole("button", { name: "Download current snapshot" }).click();
   const download = await downloadPromise;
-  const backup = JSON.parse(await readFile(await download.path(), "utf8"));
+  const downloadPath = await download.path();
+  expect(downloadPath).toBeTruthy();
+  const backup = JSON.parse(await readFile(downloadPath!, "utf8"));
   expect(backup.entities).toEqual(JSON.parse(current).entities);
   await expectUnchanged(page);
 

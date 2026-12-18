@@ -5,6 +5,10 @@ import {
   type LimsSnapshot,
 } from "@pstash/lims-core";
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
 /** Validate a replacement file without changing how existing local data is loaded. */
 export function prepareSnapshotImport(text: string) {
   const snapshot: LimsSnapshot = JSON.parse(text);
@@ -28,7 +32,7 @@ export function prepareSnapshotImport(text: string) {
     }
   }
 
-  // These fields are used immediately when rendering the workspace tabs.
+  // These fields are used immediately when rendering and filtering workspace tabs.
   for (const schema of snapshot.schemas) {
     if (typeof schema.prefix !== "string" || !Array.isArray(schema.fields)) {
       throw new Error(`Invalid schema ${schema.id}.`);
@@ -37,9 +41,9 @@ export function prepareSnapshotImport(text: string) {
   for (const entity of snapshot.entities) {
     if (
       typeof entity.registryId !== "string" || typeof entity.name !== "string" ||
-      typeof entity.schemaId !== "string" || !entity.fields ||
-      typeof entity.fields !== "object" || Array.isArray(entity.fields) ||
-      !Array.isArray(entity.tags) || !Array.isArray(entity.aliases) ||
+      typeof entity.schemaId !== "string" || typeof entity.prefix !== "string" ||
+      !entity.fields || typeof entity.fields !== "object" || Array.isArray(entity.fields) ||
+      !isStringArray(entity.tags) || !isStringArray(entity.aliases) ||
       (entity.canonicalHash != null && typeof entity.canonicalHash !== "string") ||
       (entity.description != null && typeof entity.description !== "string")
     ) {
@@ -55,6 +59,16 @@ export function prepareSnapshotImport(text: string) {
     const size = getBoxDimensions(box.format);
     if (!size || size.rows !== box.rows || size.cols !== box.cols) {
       throw new Error(`Invalid dimensions for box ${box.id}.`);
+    }
+  }
+  for (const container of snapshot.containers) {
+    if (
+      typeof container.boxId !== "string" || typeof container.well !== "string" ||
+      typeof container.barcode !== "string" ||
+      typeof container.volumeUl !== "number" || !Number.isFinite(container.volumeUl) ||
+      typeof container.lowStockThresholdUl !== "number" || !Number.isFinite(container.lowStockThresholdUl)
+    ) {
+      throw new Error(`Invalid container ${container.id}.`);
     }
   }
 
